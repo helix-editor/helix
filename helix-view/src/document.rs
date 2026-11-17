@@ -393,9 +393,9 @@ impl Encoder {
         src: &str,
         dst: &mut [u8],
         is_empty: bool,
-    ) -> (encoding::CoderResult, usize, usize) {
+    ) -> (encoding::EncoderResult, usize, usize) {
         if src.is_empty() {
-            return (encoding::CoderResult::InputEmpty, 0, 0);
+            return (encoding::EncoderResult::InputEmpty, 0, 0);
         }
         let mut write_to_buf = |convert: fn(u16) -> [u8; 2]| {
             let to_write = src.char_indices().map(|(indice, char)| {
@@ -415,7 +415,7 @@ impl Encoder {
                 let character_size = utf16_bytes.len();
 
                 if dst.len() <= (total_written + character_size) {
-                    return (encoding::CoderResult::OutputFull, indice, total_written);
+                    return (encoding::EncoderResult::OutputFull, indice, total_written);
                 }
 
                 for character in utf16_bytes {
@@ -424,16 +424,18 @@ impl Encoder {
                 }
             }
 
-            (encoding::CoderResult::InputEmpty, src.len(), total_written)
+            (
+                encoding::EncoderResult::InputEmpty,
+                src.len(),
+                total_written,
+            )
         };
 
         match self {
             Self::Utf16Be => write_to_buf(u16::to_be_bytes),
             Self::Utf16Le => write_to_buf(u16::to_le_bytes),
             Self::EncodingRs(encoder) => {
-                let (code_result, read, written, ..) = encoder.encode_from_utf8(src, dst, is_empty);
-
-                (code_result, read, written)
+                encoder.encode_from_utf8_without_replacement(src, dst, is_empty)
             }
         }
     }
@@ -653,8 +655,8 @@ fn detect_encoding(buf: &[u8], last: bool) -> &'static Encoding {
 // its sibling function, `from_reader()`.
 //
 /// Encodes the text inside `rope` into the given `encoding` and writes the
-/// encoded output into `writer.` As a `Rope` can only contain valid UTF-8,
-/// replacement characters may appear in the encoded text.
+/// encoded output into `writer.` Fails on a character the encoding can't represent,
+/// possibly after writing part of the output.
 pub async fn to_writer<'a, W: tokio::io::AsyncWriteExt + Unpin + ?Sized>(
     writer: &'a mut W,
     encoding_with_bom_info: (&'static Encoding, bool),
@@ -701,15 +703,22 @@ pub async fn to_writer<'a, W: tokio::io::AsyncWriteExt + Unpin + ?Sized>(
             total_read += read;
             total_written += written;
             match result {
-                encoding::CoderResult::InputEmpty => {
+                encoding::EncoderResult::InputEmpty => {
                     debug_assert_eq!(chunk.len(), total_read);
                     debug_assert!(buf.len() >= total_written);
                     break;
                 }
-                encoding::CoderResult::OutputFull => {
+                encoding::EncoderResult::OutputFull => {
                     debug_assert!(chunk.len() > total_read);
                     writer.write_all(&buf[..total_written]).await?;
                     total_written = 0;
+                }
+                encoding::EncoderResult::Unmappable(c) => {
+                    bail!(
+                        "{c:?} (U+{:04X}) can't be encoded as {}",
+                        c as u32,
+                        encoding.name()
+                    );
                 }
             }
         }
@@ -1093,6 +1102,11 @@ impl Document {
         // We encode the file according to the `Document`'s encoding.
         let future = async move {
             use tokio::fs;
+            // Find unmappable characters before the file is truncated. UTF-8 and UTF-16 can
+            // encode any character.
+            if encoding_with_bom_info.0.output_encoding() != encoding::UTF_8 {
+                to_writer(&mut tokio::io::sink(), encoding_with_bom_info, &text).await?;
+            }
             if let Some(parent) = path.parent() {
                 // TODO: display a prompt asking the user if the directories should be created
                 if !parent.exists() {
