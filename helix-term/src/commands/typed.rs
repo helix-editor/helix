@@ -575,8 +575,7 @@ fn write_buffer_close(
         },
     )?;
 
-    let document_ids = buffer_gather_paths_impl(cx.editor, args);
-    buffer_close_by_ids_impl(cx, &document_ids, false)
+    buffer_close_by_ids_impl(cx, &[view!(cx.editor).doc], false)
 }
 
 fn force_write_buffer_close(
@@ -598,8 +597,7 @@ fn force_write_buffer_close(
         },
     )?;
 
-    let document_ids = buffer_gather_paths_impl(cx.editor, args);
-    buffer_close_by_ids_impl(cx, &document_ids, false)
+    buffer_close_by_ids_impl(cx, &[view!(cx.editor).doc], false)
 }
 
 fn new_file(cx: &mut compositor::Context, _args: Args, event: PromptEvent) -> anyhow::Result<()> {
