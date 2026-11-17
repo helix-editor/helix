@@ -1097,6 +1097,7 @@ impl Document {
         let atomic_save = self.config.load().atomic_save;
 
         let encoding_with_bom_info = (self.encoding, self.has_bom);
+        let check_mtime = !force && self.path.as_ref() == Some(&path);
         let last_saved_time = self.last_saved_time;
 
         // We encode the file according to the `Document`'s encoding.
@@ -1119,7 +1120,7 @@ impl Document {
             }
 
             // Protect against overwriting changes made externally
-            if !force {
+            if check_mtime {
                 if let Ok(metadata) = fs::metadata(&path).await {
                     if let Ok(mtime) = metadata.modified() {
                         if last_saved_time < mtime {
