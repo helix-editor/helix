@@ -4322,11 +4322,13 @@ fn goto_next_change_impl(cx: &mut Context, direction: Direction) {
 /// Additions and modifications cover the added and modified ranges.
 /// Deletions are represented as the point at the start of the deletion hunk.
 fn hunk_range(hunk: Hunk, text: RopeSlice) -> Range {
-    let anchor = text.line_to_char(hunk.after.start as usize);
+    // The diff is computed asynchronously, so `hunk` may predate the latest edit.
+    let line_to_char = |line: u32| text.line_to_char((line as usize).min(text.len_lines()));
+    let anchor = line_to_char(hunk.after.start);
     let head = if hunk.after.is_empty() {
-        anchor + 1
+        (anchor + 1).min(text.len_chars())
     } else {
-        text.line_to_char(hunk.after.end as usize)
+        line_to_char(hunk.after.end)
     };
 
     Range::new(anchor, head)
