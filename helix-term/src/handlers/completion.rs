@@ -238,8 +238,7 @@ fn completion_post_command_hook(
         if cx.editor.last_completion.is_some() {
             match command {
                 MappableCommand::Static {
-                    name: "delete_word_forward" | "delete_char_forward" | "completion",
-                    ..
+                    name: "completion", ..
                 } => (),
                 MappableCommand::Static {
                     name: "delete_char_backward",
