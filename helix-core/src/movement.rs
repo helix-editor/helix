@@ -89,8 +89,8 @@ pub fn move_vertically_visual(
         text_fmt,
         annotations,
     );
-    if dir == Direction::Forward {
-        new_pos += (virtual_rows != 0) as usize;
+    if dir == Direction::Forward && virtual_rows != 0 {
+        new_pos = next_grapheme_boundary(slice, new_pos);
     }
 
     // Special-case to avoid moving to the end of the last non-empty line.

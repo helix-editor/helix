@@ -2008,7 +2008,9 @@ pub fn scroll(cx: &mut Context, offset: usize, direction: Direction, sync_cursor
                 &text_fmt,
                 &annotations,
             );
-            head += (off != 0) as usize;
+            if off != 0 {
+                head = next_grapheme_boundary(doc_text, head);
+            }
             if head <= cursor {
                 return;
             }
