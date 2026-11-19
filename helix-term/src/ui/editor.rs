@@ -1211,6 +1211,13 @@ impl EditorView {
         if event.kind != MouseEventKind::Moved {
             self.handle_non_key_input(cxt)
         }
+        if matches!(
+            event.kind,
+            MouseEventKind::Down(MouseButton::Left)
+                | MouseEventKind::Up(MouseButton::Right | MouseButton::Middle)
+        ) {
+            self.clear_completion(cxt.editor);
+        }
 
         let config = cxt.editor.config();
         let MouseEvent {
