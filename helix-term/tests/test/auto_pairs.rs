@@ -1424,3 +1424,8 @@ async fn delete_append_inside_nested_pair_multi() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delete_pair_keeps_overlapping_selection() -> anyhow::Result<()> {
+    test(("(#[|)]##(abc|)#\n", "i<backspace><esc>", "#[|abc]#\n")).await
+}

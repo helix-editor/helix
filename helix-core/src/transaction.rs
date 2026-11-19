@@ -824,43 +824,39 @@ impl Transaction {
     where
         F: FnMut(&Range) -> (Deletion, Option<Range>),
     {
-        let mut end_ranges = SmallVec::with_capacity(selection.len());
-        let mut offset = 0;
-        let mut last = 0;
-
+        let mut end_ranges: SmallVec<[Range; 1]> = SmallVec::with_capacity(selection.len());
         let transaction = Transaction::delete_by_selection(doc, selection, |start_range| {
             let ((from, to), end_range) = f(start_range);
-
-            // must account for possibly overlapping deletes
-            let change_size = if last > from { to - last } else { to - from };
-
-            let new_range = if let Some(end_range) = end_range {
-                end_range
+            // `end_range` is a position in the text after only this deletion. Move it back into
+            // the original text so that all ranges are mapped through the merged deletions below.
+            let range = if let Some(range) = end_range {
+                // A range can end one past the text, so clamp it.
+                let old_pos = |pos: usize| {
+                    if pos < from {
+                        pos
+                    } else {
+                        (pos + (to - from)).min(doc.len_chars())
+                    }
+                };
+                Range::new(old_pos(range.anchor), old_pos(range.head))
             } else {
-                let changeset = ChangeSet::from_change(doc, (from, to, None));
-                start_range.map(&changeset)
+                *start_range
             };
-
-            let offset_range = Range::new(
-                new_range.anchor.saturating_sub(offset),
-                new_range.head.saturating_sub(offset),
-            );
-
-            log::trace!(
-                "delete from: {}, to: {}, offset: {}, new_range: {:?}, offset_range: {:?}",
-                from,
-                to,
-                offset,
-                new_range,
-                offset_range
-            );
-
-            end_ranges.push(offset_range);
-            offset += change_size;
-            last = to;
-
+            end_ranges.push(range);
             (from, to)
         });
+
+        transaction
+            .changes
+            .update_positions(end_ranges.iter_mut().flat_map(|range| {
+                range.old_visual_position = None;
+                let (start, end) = if range.anchor <= range.head {
+                    (&mut range.anchor, &mut range.head)
+                } else {
+                    (&mut range.head, &mut range.anchor)
+                };
+                [(start, Assoc::Before), (end, Assoc::Before)]
+            }));
 
         transaction.with_selection(Selection::new(end_ranges, selection.primary_index()))
     }
