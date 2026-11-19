@@ -5319,7 +5319,8 @@ fn format_selections(cx: &mut Context) {
                     if !editor.tree.contains(view_id) {
                         return;
                     }
-                    let Some(doc) = editor.document_mut(doc_id) else {
+                    let view = editor.tree.get_mut(view_id);
+                    let Some(doc) = editor.documents.get_mut(&doc_id) else {
                         return;
                     };
                     // Updating a desynced document causes problems with applying the transaction
@@ -5327,6 +5328,7 @@ fn format_selections(cx: &mut Context) {
                         return;
                     }
                     doc.apply(&transaction, view_id);
+                    doc.append_changes_to_history(view);
                 })
                 .await
             }
