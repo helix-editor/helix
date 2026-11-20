@@ -321,6 +321,11 @@ mod tests {
     }
 
     #[test]
+    fn mirror_before_placeholder_gets_default() {
+        assert_eq!(inserted("\n", "$1 ${1:foo}", 0), "foo foo\n");
+    }
+
+    #[test]
     fn choice_inserts_first_option() {
         assert_eq!(inserted("\n", "${1|one,two|} $2", 0), "one \n");
     }

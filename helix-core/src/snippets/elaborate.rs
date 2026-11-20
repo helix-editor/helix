@@ -282,7 +282,11 @@ pub enum TabstopKind {
 
 impl TabstopKind {
     pub fn is_empty(&self) -> bool {
-        matches!(self, TabstopKind::Empty)
+        match self {
+            TabstopKind::Empty => true,
+            TabstopKind::Placeholder { default } => default.is_empty(),
+            _ => false,
+        }
     }
 }
 
