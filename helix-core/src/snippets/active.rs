@@ -61,6 +61,13 @@ impl ActiveSnippet {
 
     /// maps the active snippets through a `ChangeSet` updating all tabstop ranges
     pub fn map(&mut self, changes: &ChangeSet) -> bool {
+        // A change that replaces all of the snippet's text, like undoing its insertion, ends
+        // the snippet even though the new text is inserted where the snippet was.
+        let replaced = self.ranges.iter().all(|range| {
+            changes
+                .changes_iter()
+                .any(|(from, to, _)| from <= range.start && range.end <= to)
+        });
         let positions_to_map = self.ranges.iter_mut().flat_map(|range| {
             [
                 (&mut range.start, Assoc::After),
@@ -107,10 +114,7 @@ impl ActiveSnippet {
                 if retain {
                     // guaranteed by assoc
                     debug_assert!(prev.start <= range.start);
-                    debug_assert!(
-                        range.start <= range.end,
-                        "Changes: {changes:?} | Range: {range:?} | Tabstop_i: {tabstop_i:?} | Snippet_range: {snippet_range:?} | Prev: {prev:?}"
-                    );
+                    range.end = range.end.max(range.start);
                     if prev.end > range.start {
                         // not really sure what to do in this case. It shouldn't
                         // really occur in practice, the below just ensures
@@ -123,7 +127,7 @@ impl ActiveSnippet {
                 retain
             });
         }
-        self.ranges.iter().all(|range| range.end <= range.start)
+        replaced || self.ranges.iter().all(|range| range.end <= range.start)
     }
 
     pub fn next_tabstop(&mut self, current_selection: &Selection) -> (Selection, bool) {
@@ -303,5 +307,21 @@ mod tests {
         assert!(transaction.apply(&mut doc));
         assert_eq!(doc, "sizeof()\n");
         assert!(ActiveSnippet::new(snippet).is_none());
+    }
+
+    #[test]
+    fn undo_insertion_ends_snippet() {
+        let original = Rope::from("fnab\n");
+        let mut doc = original.clone();
+        let snippet = Snippet::parse("foo(${1:a}, ${2:b})$0").unwrap();
+        let (transaction, _, snippet) = snippet.render(
+            &doc,
+            &Selection::point(4),
+            |_| (0, 4),
+            &mut SnippetRenderCtx::test_ctx(),
+        );
+        assert!(transaction.apply(&mut doc));
+        let mut snippet = ActiveSnippet::new(snippet).unwrap();
+        assert!(snippet.map(transaction.invert(&original).changes()));
     }
 }
