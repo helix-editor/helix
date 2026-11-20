@@ -1024,6 +1024,11 @@ impl Application {
                         let language_server = language_server!();
                         if language_server.is_initialized() {
                             let offset_encoding = language_server.offset_encoding();
+                            // The savepoints of a previewed completion would later undo the edit
+                            // without telling the server.
+                            if let Some(editor_view) = self.compositor.find::<ui::EditorView>() {
+                                editor_view.clear_completion(&mut self.editor);
+                            }
                             let res = self
                                 .editor
                                 .apply_workspace_edit(offset_encoding, &params.edit);
