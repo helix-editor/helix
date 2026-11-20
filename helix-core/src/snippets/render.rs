@@ -287,6 +287,11 @@ impl SnippetRender<'_> {
                 self.dst[tabstop].kind = TabstopKind::Placeholder;
                 self.off
             }
+            elaborate::TabstopKind::Choice { choices } if !choices.is_empty() => {
+                let first = choices[0].clone();
+                self.push_str(&first, false);
+                self.off
+            }
             _ => start,
         };
         self.dst[tabstop].ranges.push(Range { start, end });
@@ -301,6 +306,24 @@ mod tests {
     use crate::snippets::{Snippet, SnippetRenderCtx};
 
     use super::TabstopKind;
+
+    /// Returns `text` after inserting `snippet` at `pos`.
+    fn inserted(text: &str, snippet: &str, pos: usize) -> String {
+        let mut doc = ropey::Rope::from(text);
+        let (tx, _, _) = Snippet::parse(snippet).unwrap().render(
+            &doc,
+            &crate::Selection::point(pos),
+            |_| (pos, pos),
+            &mut SnippetRenderCtx::test_ctx(),
+        );
+        tx.apply(&mut doc);
+        doc.to_string()
+    }
+
+    #[test]
+    fn choice_inserts_first_option() {
+        assert_eq!(inserted("\n", "${1|one,two|} $2", 0), "one \n");
+    }
 
     fn assert_snippet(snippet: &str, expect: &str, tabstops: &[Tabstop]) {
         let snippet = Snippet::parse(snippet).unwrap();
