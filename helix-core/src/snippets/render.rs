@@ -271,6 +271,7 @@ impl SnippetRender<'_> {
         }
         self.text.push_str(text);
         self.off += text.chars().count();
+        self.at_newline = false;
     }
 
     fn push_newline(&mut self) {
@@ -323,6 +324,12 @@ mod tests {
     #[test]
     fn mirror_before_placeholder_gets_default() {
         assert_eq!(inserted("\n", "$1 ${1:foo}", 0), "foo foo\n");
+    }
+
+    /// Whitespace in the middle of a line is not indentation.
+    #[test]
+    fn mid_line_whitespace_not_normalized() {
+        assert_eq!(inserted("\n", "${1:x}\ty$2", 0), "x\ty\n");
     }
 
     #[test]
