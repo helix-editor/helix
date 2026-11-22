@@ -77,9 +77,15 @@ mod external {
     #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
     #[serde(rename_all = "kebab-case")]
     pub struct CommandProvider {
+        /// Prints the clipboard contents to stdout.
+        #[serde(rename = "read")]
         yank: Command,
+        /// Replaces the clipboard contents with stdin.
+        #[serde(rename = "write")]
         paste: Command,
+        #[serde(rename = "read-primary")]
         yank_primary: Option<Command>,
+        #[serde(rename = "write-primary")]
         paste_primary: Option<Command>,
     }
 
@@ -474,5 +480,33 @@ mod external {
         } else {
             Ok(None)
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod test {
+    use super::*;
+
+    #[test]
+    fn custom_provider_writes_and_reads_with_matching_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clipboard.txt");
+        let config = format!(
+            r#"
+            [custom]
+            read = {{ command = "cat", args = [{path:?}] }}
+            write = {{ command = "tee", args = [{path:?}] }}
+            "#
+        );
+        let provider: ClipboardProvider = toml::from_str(&config).unwrap();
+
+        provider
+            .set_contents("helix", ClipboardType::Clipboard)
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "helix");
+        assert_eq!(
+            provider.get_contents(&ClipboardType::Clipboard).unwrap(),
+            "helix"
+        );
     }
 }
