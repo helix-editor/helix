@@ -109,6 +109,7 @@
 | go-format-string | ✓ |  |  |  | ✓ |  |
 | godot-resource | ✓ | ✓ |  | ✓ |  |  |
 | gomod | ✓ |  |  |  |  | `gopls` |
+| goose | ✓ | ✓ | ✓ | ✓ | ✓ | `goose` |
 | gotmpl | ✓ |  |  |  |  | `gopls` |
 | gowork | ✓ |  |  |  |  | `gopls` |
 | gpr | ✓ |  |  |  |  | `ada_language_server` |

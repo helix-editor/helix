@@ -62,6 +62,7 @@ gitlab-ci-ls = { command = "gitlab-ci-ls" }
 gleam = { command = "gleam", args = ["lsp"] }
 glsl_analyzer = { command = "glsl_analyzer" }
 glsld = { command = "glsld", args = ["--stdio"] }
+goose = { command = "goose", args = ["lsp"] }
 graphql-language-service = { command = "graphql-lsp", args = ["server", "-m", "stream"] }
 hare-lsp = { command = "hare-lsp", args = ["-S"] }
 harper-ls = { command = "harper-ls", args = ["--stdio"] }
@@ -5481,7 +5482,6 @@ language-servers = ["ebnfer"]
 indent = { tab-width = 4, unit = "    " }
 block-comment-tokens = { end = "*)", start = "(*" }
 
-
 [[grammar]]
 name = "ebnf"
 source = { git = "https://github.com/RubixDev/ebnf/", rev = "8e635b0b723c620774dfb8abf382a7f531894b40", subpath = "crates/tree-sitter-ebnf" }
@@ -5655,3 +5655,16 @@ comment-tokens = ["REM", "::"]
 [[grammar]]
 name = "batch"
 source = { git = "https://github.com/wharflab/tree-sitter-batch", rev = "5fc5f54267ef9a78e7a5319b80e092194252aabf" }
+
+[[language]]
+name = "goose"
+scope = "source.goose"
+file-types = ["goose"]
+comment-token = "//"
+block-comment-tokens = { start = "/*", end = "*/" }
+indent = { tab-width = 4, unit = "    " }
+language-servers = ["goose"]
+
+[[grammar]]
+name = "goose"
+source = { git = "https://github.com/aardappel/goose", subpath = "tree-sitter", rev = "96bc6e2d0efaa1dd87ec1b645d9f6a799590c242" }
