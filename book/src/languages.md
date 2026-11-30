@@ -132,6 +132,10 @@ with the following priorities:
 
 ### Configuring the formatter command
 
+To use the external formatter when a language server also offers formatting, set
+`except-features = ["format"]` on each such server in `language-servers`.
+If a selected language server returns an error, Helix logs it and ends the formatting request.
+
 [Command line expansions](./command-line.md#expansions) are supported in the arguments
 of the formatter command. In particular, the `%{buffer_name}` variable can be passed as
 argument to the formatter:

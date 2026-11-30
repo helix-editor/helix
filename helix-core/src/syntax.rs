@@ -566,6 +566,33 @@ impl Syntax {
         self.inner.layers_for_byte_range(start, end)
     }
 
+    /// Whether a layer at `byte_pos` captures it as `@comment` or `@comment.*`. Returns `None`
+    /// when no layer there highlights comments.
+    pub fn is_comment_at(&self, source: RopeSlice, loader: &Loader, byte_pos: u32) -> Option<bool> {
+        let is_comment = |name: &str| name == "comment" || name.starts_with("comment.");
+        self.layers_for_byte_range(byte_pos, byte_pos)
+            .filter_map(|layer| {
+                let layer = self.layer(layer);
+                let query = &loader.get_config(layer.language)?.highlight_query.query;
+                if !query.captures().any(|(_, name)| is_comment(name)) {
+                    return None;
+                }
+                let mut cursor =
+                    InactiveQueryCursor::new(byte_pos..byte_pos + 1, TREE_SITTER_MATCH_LIMIT)
+                        .execute_query(query, &layer.tree()?.root_node(), RopeInput::new(source));
+                while let Some((mat, idx)) = cursor.next_matched_node() {
+                    let node = mat.matched_node(idx);
+                    if is_comment(query.capture_name(node.capture))
+                        && node.node.byte_range().contains(&byte_pos)
+                    {
+                        return Some(true);
+                    }
+                }
+                Some(false)
+            })
+            .reduce(|a, b| a || b)
+    }
+
     pub fn root_language(&self) -> Language {
         self.layer(self.root_layer()).language
     }

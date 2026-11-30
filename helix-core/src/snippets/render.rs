@@ -271,6 +271,7 @@ impl SnippetRender<'_> {
         }
         self.text.push_str(text);
         self.off += text.chars().count();
+        self.at_newline = false;
     }
 
     fn push_newline(&mut self) {
@@ -287,6 +288,11 @@ impl SnippetRender<'_> {
                 self.dst[tabstop].kind = TabstopKind::Placeholder;
                 self.off
             }
+            elaborate::TabstopKind::Choice { choices } if !choices.is_empty() => {
+                let first = choices[0].clone();
+                self.push_str(&first, false);
+                self.off
+            }
             _ => start,
         };
         self.dst[tabstop].ranges.push(Range { start, end });
@@ -301,6 +307,35 @@ mod tests {
     use crate::snippets::{Snippet, SnippetRenderCtx};
 
     use super::TabstopKind;
+
+    /// Returns `text` after inserting `snippet` at `pos`.
+    fn inserted(text: &str, snippet: &str, pos: usize) -> String {
+        let mut doc = ropey::Rope::from(text);
+        let (tx, _, _) = Snippet::parse(snippet).unwrap().render(
+            &doc,
+            &crate::Selection::point(pos),
+            |_| (pos, pos),
+            &mut SnippetRenderCtx::test_ctx(),
+        );
+        tx.apply(&mut doc);
+        doc.to_string()
+    }
+
+    #[test]
+    fn mirror_before_placeholder_gets_default() {
+        assert_eq!(inserted("\n", "$1 ${1:foo}", 0), "foo foo\n");
+    }
+
+    /// Whitespace in the middle of a line is not indentation.
+    #[test]
+    fn mid_line_whitespace_not_normalized() {
+        assert_eq!(inserted("\n", "${1:x}\ty$2", 0), "x\ty\n");
+    }
+
+    #[test]
+    fn choice_inserts_first_option() {
+        assert_eq!(inserted("\n", "${1|one,two|} $2", 0), "one \n");
+    }
 
     fn assert_snippet(snippet: &str, expect: &str, tabstops: &[Tabstop]) {
         let snippet = Snippet::parse(snippet).unwrap();
@@ -350,6 +385,47 @@ mod tests {
                     kind: TabstopKind::Empty,
                 },
             ],
+        );
+    }
+
+    #[test]
+    fn tabstop_nested_in_itself() {
+        for src in ["${1:${1:x}}$2", "${1:${2:$1}}"] {
+            let snippet = Snippet::parse(src).unwrap();
+            let mut rendered = snippet.prepare_render();
+            snippet.render_at(
+                &mut rendered,
+                "".into(),
+                false,
+                &mut SnippetRenderCtx::test_ctx(),
+                0,
+            );
+            let tabstops = &rendered.tabstops;
+            for i in 0..tabstops.len() {
+                let ancestors = std::iter::successors(tabstops[i].parent, |p| tabstops[p.0].parent);
+                assert!(
+                    ancestors.take(tabstops.len()).all(|p| p.0 != i),
+                    "{src}: {tabstops:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tabstop_only_in_discarded_duplicate() {
+        let snippet = Snippet::parse("${1:a} ${1:${2:b}}").unwrap();
+        let mut rendered = snippet.prepare_render();
+        snippet.render_at(
+            &mut rendered,
+            "".into(),
+            false,
+            &mut SnippetRenderCtx::test_ctx(),
+            0,
+        );
+        assert!(
+            rendered.tabstops.iter().all(|t| !t.ranges.is_empty()),
+            "{:?}",
+            rendered.tabstops
         );
     }
 }
