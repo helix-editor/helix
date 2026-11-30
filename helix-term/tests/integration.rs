@@ -20,5 +20,6 @@ mod test {
     mod commands;
     mod completion;
     mod movement;
+    mod session;
     mod splits;
 }
