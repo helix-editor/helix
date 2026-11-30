@@ -898,6 +898,39 @@ impl Document {
         editor: &Editor,
         reindent: bool,
     ) -> Option<BoxFuture<'static, Result<Transaction, FormatterError>>> {
+        if let Some(language_server) = self
+            .language_servers_with_feature(LanguageServerFeature::Format)
+            .next()
+        {
+            let offset_encoding = language_server.offset_encoding();
+            if let Some(request) = language_server.text_document_formatting(
+                self.identifier(),
+                lsp::FormattingOptions {
+                    tab_size: self.tab_width() as u32,
+                    insert_spaces: matches!(self.indent_style, IndentStyle::Spaces(_)),
+                    ..Default::default()
+                },
+                None,
+            ) {
+                let text = self.text.clone();
+                let fut = async move {
+                    let edits = request
+                        .await
+                        .unwrap_or_else(|e| {
+                            log::warn!("LSP formatting failed: {}", e);
+                            Default::default()
+                        })
+                        .unwrap_or_default();
+                    Ok(helix_lsp::util::generate_transaction_from_edits(
+                        &text,
+                        edits,
+                        offset_encoding,
+                    ))
+                };
+                return Some(fut.boxed());
+            }
+        }
+
         if let Some((fmt_cmd, fmt_args)) = self
             .language_config()
             .and_then(|c| c.formatter.as_ref())
@@ -984,39 +1017,6 @@ impl Document {
                 Ok(helix_core::diff::compare_ropes(&text, &Rope::from(str)))
             };
             return Some(formatting_future.boxed());
-        };
-
-        let text = self.text.clone();
-        if let Some(language_server) = self
-            .language_servers_with_feature(LanguageServerFeature::Format)
-            .next()
-        {
-            let offset_encoding = language_server.offset_encoding();
-            if let Some(request) = language_server.text_document_formatting(
-                self.identifier(),
-                lsp::FormattingOptions {
-                    tab_size: self.tab_width() as u32,
-                    insert_spaces: matches!(self.indent_style, IndentStyle::Spaces(_)),
-                    ..Default::default()
-                },
-                None,
-            ) {
-                let fut = async move {
-                    let edits = request
-                        .await
-                        .unwrap_or_else(|e| {
-                            log::warn!("LSP formatting failed: {}", e);
-                            Default::default()
-                        })
-                        .unwrap_or_default();
-                    Ok(helix_lsp::util::generate_transaction_from_edits(
-                        &text,
-                        edits,
-                        offset_encoding,
-                    ))
-                };
-                return Some(fut.boxed());
-            }
         }
 
         if !reindent {
@@ -1026,6 +1026,7 @@ impl Document {
         let syntax = self.syntax.as_ref()?;
         let loader = self.syn_loader.load_full();
         let query = loader.indent_query(syntax.root_language())?;
+        let text = self.text();
         let changes = helix_core::indent::treesitter_format_changes(
             query,
             syntax,
@@ -1034,7 +1035,7 @@ impl Document {
             self.tab_width(),
             text.slice(..),
         );
-        let transaction = helix_core::Transaction::change(&text, changes.into_iter());
+        let transaction = helix_core::Transaction::change(text, changes.into_iter());
         Some(async move { Ok(transaction) }.boxed())
     }
 
