@@ -207,6 +207,7 @@
   "extern"
   "comptime"
   "packed"
+  "bitpack"
   "threadlocal"
 ] @keyword.storage.modifier
 
