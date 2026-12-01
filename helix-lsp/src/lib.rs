@@ -578,12 +578,20 @@ impl Notification {
     }
 }
 
+/// A server-to-client call delivered by the LSP transport.
+#[derive(Debug, PartialEq)]
+pub enum ServerCall {
+    MethodCall(jsonrpc::MethodCall),
+    Notification(Notification),
+    Invalid { id: jsonrpc::Id },
+}
+
 #[derive(Debug)]
 pub struct Registry {
     inner: SlotMap<LanguageServerId, Arc<Client>>,
     inner_by_name: HashMap<LanguageServerName, Vec<Arc<Client>>>,
     syn_loader: Arc<ArcSwap<helix_core::syntax::Loader>>,
-    pub incoming: SelectAll<UnboundedReceiverStream<(LanguageServerId, Call)>>,
+    pub incoming: SelectAll<UnboundedReceiverStream<(LanguageServerId, ServerCall)>>,
     pub file_event_handler: file_event::Handler,
 }
 
@@ -874,7 +882,10 @@ impl LspProgressMap {
     }
 }
 
-struct NewClient(Arc<Client>, UnboundedReceiver<(LanguageServerId, Call)>);
+struct NewClient(
+    Arc<Client>,
+    UnboundedReceiver<(LanguageServerId, ServerCall)>,
+);
 
 enum StartupError {
     NoRequiredRootFound,

@@ -1,8 +1,4 @@
-use crate::{
-    jsonrpc,
-    lsp::{self, notification::Notification as _},
-    Error, LanguageServerId, Result,
-};
+use crate::{jsonrpc, lsp, Error, LanguageServerId, Notification, Result, ServerCall};
 use anyhow::Context;
 use log::{error, info};
 use serde::{Deserialize, Serialize};
@@ -60,7 +56,7 @@ impl Transport {
         id: LanguageServerId,
         name: String,
     ) -> (
-        UnboundedReceiver<(LanguageServerId, jsonrpc::Call)>,
+        UnboundedReceiver<(LanguageServerId, ServerCall)>,
         UnboundedSender<Payload>,
         Arc<Notify>,
         Arc<Notify>,
@@ -214,16 +210,17 @@ impl Transport {
 
     async fn process_server_message(
         &self,
-        client_tx: &UnboundedSender<(LanguageServerId, jsonrpc::Call)>,
+        client_tx: &UnboundedSender<(LanguageServerId, ServerCall)>,
         msg: ServerMessage,
         language_server_name: &str,
     ) -> Result<()> {
-        match msg {
+        let call = match msg {
             ServerMessage::Output(output) => {
-                self.process_request_response(output, language_server_name)
-                    .await?
+                return self
+                    .process_request_response(output, language_server_name)
+                    .await;
             }
-            ServerMessage::Call(jsonrpc::Call::MethodCall(ref method_call))
+            ServerMessage::Call(jsonrpc::Call::MethodCall(method_call))
                 if self.shutdown_requested.load(Ordering::Acquire) =>
             {
                 // After helix sends shutdown the application event loop is no longer
@@ -238,18 +235,41 @@ impl Transport {
                     .send(Payload::Response(jsonrpc::Output::Success(
                         jsonrpc::Success {
                             jsonrpc: Some(jsonrpc::Version::V2),
-                            id: method_call.id.clone(),
+                            id: method_call.id,
                             result: serde_json::Value::Null,
                         },
                     )));
+                return Ok(());
             }
-            ServerMessage::Call(call) => {
-                client_tx
-                    .send((self.id, call))
-                    .context("failed to send a message to server")?;
+            ServerMessage::Call(jsonrpc::Call::MethodCall(call)) => ServerCall::MethodCall(call),
+            ServerMessage::Call(jsonrpc::Call::Notification(notification)) => {
+                let method = notification.method;
+                match Notification::parse(&method, notification.params) {
+                    Ok(notification) => ServerCall::Notification(notification),
+                    Err(Error::Unhandled) => {
+                        info!("{language_server_name} <- ignoring unhandled notification {method}");
+                        return Ok(());
+                    }
+                    Err(err) => {
+                        error!("{language_server_name} <- ignoring malformed notification {method}: {err}");
+                        return Ok(());
+                    }
+                }
             }
+            ServerMessage::Call(jsonrpc::Call::Invalid { id }) => ServerCall::Invalid { id },
         };
-        Ok(())
+        self.send_call(client_tx, call)
+    }
+
+    fn send_call(
+        &self,
+        client_tx: &UnboundedSender<(LanguageServerId, ServerCall)>,
+        call: ServerCall,
+    ) -> Result<()> {
+        client_tx
+            .send((self.id, call))
+            .context("failed to send a language server call to the editor")
+            .map_err(Into::into)
     }
 
     async fn process_request_response(
@@ -286,8 +306,8 @@ impl Transport {
 
     async fn recv(
         transport: Arc<Self>,
-        mut server_stdout: BufReader<ChildStdout>,
-        client_tx: UnboundedSender<(LanguageServerId, jsonrpc::Call)>,
+        mut server_stdout: impl AsyncBufRead + Unpin + Send,
+        client_tx: UnboundedSender<(LanguageServerId, ServerCall)>,
     ) {
         let mut recv_buffer = String::new();
         let mut content_buffer = Vec::new();
@@ -334,21 +354,10 @@ impl Transport {
                         }
                     }
 
-                    // Hack: inject a terminated notification so we trigger code that needs to happen after exit
-                    let notification =
-                        ServerMessage::Call(jsonrpc::Call::Notification(jsonrpc::Notification {
-                            jsonrpc: None,
-                            method: lsp::notification::Exit::METHOD.to_string(),
-                            params: jsonrpc::Params::None,
-                        }));
-                    match transport
-                        .process_server_message(&client_tx, notification, &transport.name)
-                        .await
+                    if let Err(err) = transport
+                        .send_call(&client_tx, ServerCall::Notification(Notification::Exit))
                     {
-                        Ok(_) => {}
-                        Err(err) => {
-                            error!("err: <- {:?}", err);
-                        }
+                        error!("{} err: <- {err:?}", transport.name);
                     }
                     break;
                 }
@@ -374,7 +383,7 @@ impl Transport {
     async fn send(
         transport: Arc<Self>,
         mut server_stdin: BufWriter<ChildStdin>,
-        client_tx: UnboundedSender<(LanguageServerId, jsonrpc::Call)>,
+        client_tx: UnboundedSender<(LanguageServerId, ServerCall)>,
         mut client_rx: UnboundedReceiver<Payload>,
         mut inject_rx: UnboundedReceiver<Payload>,
         initialize_notify: Arc<Notify>,
@@ -390,7 +399,7 @@ impl Transport {
         // Determine if a message is allowed to be sent early
         fn is_initialize(payload: &Payload) -> bool {
             use lsp::{
-                notification::Initialized,
+                notification::{Initialized, Notification as _},
                 request::{Initialize, Request},
             };
             match payload {
@@ -426,19 +435,9 @@ impl Transport {
                     // server successfully initialized
                     is_pending = false;
 
-                    // Hack: inject an initialized notification so we trigger code that needs to happen after init
-                    let notification = ServerMessage::Call(jsonrpc::Call::Notification(jsonrpc::Notification {
-                        jsonrpc: None,
-
-                        method: lsp::notification::Initialized::METHOD.to_string(),
-                        params: jsonrpc::Params::None,
-                    }));
                     let language_server_name = &transport.name;
-                    match transport.process_server_message(&client_tx, notification, language_server_name).await {
-                        Ok(_) => {}
-                        Err(err) => {
-                            error!("{language_server_name} err: <- {err:?}");
-                        }
+                    if let Err(err) = transport.send_call(&client_tx, ServerCall::Notification(Notification::Initialized)) {
+                        error!("{language_server_name} err: <- {err:?}");
                     }
 
                     // drain the pending queue and send payloads to server
@@ -506,5 +505,81 @@ impl Transport {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fmt::Write;
+
+    #[tokio::test]
+    async fn recv_forwards_typed_notifications() {
+        let mut input = String::new();
+        for message in [
+            r#"{
+                "jsonrpc": "2.0",
+                "method": "textDocument/publishDiagnostics",
+                "params": {
+                    "uri": "file:///example.rs",
+                    "version": 3,
+                    "diagnostics": [{
+                        "range": {
+                            "start": {"line": 1, "character": 2},
+                            "end": {"line": 1, "character": 5}
+                        },
+                        "message": "Example diagnostic"
+                    }]
+                }
+            }"#,
+            r#"{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{}}"#,
+            r#"{"jsonrpc":"2.0","method":"example/unknown","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":42,"method":"workspace/workspaceFolders"}"#,
+            r#"{"jsonrpc":"2.0","method":"window/logMessage","params":{"type":3,"message":"ready"}}"#,
+        ] {
+            write!(input, "Content-Length: {}\r\n\r\n{message}", message.len()).unwrap();
+        }
+
+        let id = LanguageServerId::default();
+        let (inject_tx, _inject_rx) = unbounded_channel();
+        let transport = Arc::new(Transport {
+            id,
+            name: "test".into(),
+            pending_requests: Mutex::default(),
+            shutdown_requested: AtomicBool::new(false),
+            inject_tx,
+            shutdown_flushed: Arc::new(Notify::new()),
+        });
+        let (client_tx, mut client_rx) = unbounded_channel();
+
+        Transport::recv(transport, input.as_bytes(), client_tx).await;
+
+        let diagnostic = lsp::Diagnostic::new_simple(
+            lsp::Range::new(lsp::Position::new(1, 2), lsp::Position::new(1, 5)),
+            "Example diagnostic".into(),
+        );
+        for call in [
+            ServerCall::Notification(Notification::PublishDiagnostics(
+                lsp::PublishDiagnosticsParams {
+                    uri: lsp::Url::parse("file:///example.rs").unwrap(),
+                    version: Some(3),
+                    diagnostics: vec![diagnostic],
+                },
+            )),
+            ServerCall::MethodCall(jsonrpc::MethodCall {
+                jsonrpc: Some(jsonrpc::Version::V2),
+                method: "workspace/workspaceFolders".into(),
+                params: jsonrpc::Params::None,
+                id: jsonrpc::Id::Num(42),
+            }),
+            ServerCall::Notification(Notification::LogMessage(lsp::LogMessageParams {
+                typ: lsp::MessageType::INFO,
+                message: "ready".into(),
+            })),
+            ServerCall::Notification(Notification::Exit),
+        ] {
+            assert_eq!(client_rx.recv().await, Some((id, call)));
+        }
+        assert_eq!(client_rx.recv().await, None);
     }
 }
