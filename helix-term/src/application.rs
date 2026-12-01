@@ -29,7 +29,7 @@ use crate::{
     ui::{self, overlay::overlaid},
 };
 
-use log::{debug, error, info, warn};
+use log::{debug, error, warn};
 use std::{
     io::{stdin, IsTerminal},
     path::Path,
@@ -776,10 +776,10 @@ impl Application {
 
     pub async fn handle_language_server_message(
         &mut self,
-        call: helix_lsp::Call,
+        call: helix_lsp::ServerCall,
         server_id: LanguageServerId,
     ) {
-        use helix_lsp::{Call, MethodCall, Notification};
+        use helix_lsp::{MethodCall, Notification, ServerCall};
 
         macro_rules! language_server {
             () => {
@@ -794,22 +794,7 @@ impl Application {
         }
 
         match call {
-            Call::Notification(helix_lsp::jsonrpc::Notification { method, params, .. }) => {
-                let notification = match Notification::parse(&method, params) {
-                    Ok(notification) => notification,
-                    Err(helix_lsp::Error::Unhandled) => {
-                        info!("Ignoring Unhandled notification from Language Server");
-                        return;
-                    }
-                    Err(err) => {
-                        error!(
-                            "Ignoring unknown notification from Language Server: {}",
-                            err
-                        );
-                        return;
-                    }
-                };
-
+            ServerCall::Notification(notification) => {
                 match notification {
                     Notification::Initialized => {
                         let language_server = language_server!();
@@ -978,7 +963,7 @@ impl Application {
                     }
                 }
             }
-            Call::MethodCall(helix_lsp::jsonrpc::MethodCall {
+            ServerCall::MethodCall(helix_lsp::jsonrpc::MethodCall {
                 method, params, id, ..
             }) => {
                 let reply = match MethodCall::parse(&method, params) {
@@ -1189,7 +1174,7 @@ impl Application {
                     );
                 }
             }
-            Call::Invalid { id } => log::error!("LSP invalid method call id={:?}", id),
+            ServerCall::Invalid { id } => log::error!("LSP invalid method call id={:?}", id),
         }
     }
 
