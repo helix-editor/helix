@@ -85,10 +85,44 @@ pub fn auto_detect_indent_style(document_text: &Rope) -> Option<IndentStyle> {
         let mut histogram = [0; MAX_INDENT as usize + 1];
         let mut prev_line_is_tabs = false;
         let mut prev_line_leading_count = 0usize;
+        // Tracks whether we are inside a `/* ... */` block comment so that
+        // continuation lines like ` * ...` (common in `/** ... */` doc
+        // comments) are not mistaken for indented code.
+        let mut in_block_comment = false;
 
         // Loop through the lines, checking for and recording indentation
         // increases as we go.
         'outer: for line in document_text.lines().take(1000) {
+            // Skip lines that don't carry real code: blank lines and
+            // block-comment delimiters/continuation lines. Their leading
+            // whitespace must not influence the indentation heuristic.
+            let line_str = line.to_string();
+            let trimmed = line_str.trim();
+            if trimmed.is_empty()
+                || trimmed.starts_with("/*")
+                || trimmed.starts_with("//")
+                || trimmed.starts_with("*")
+                || trimmed.ends_with("*/")
+            {
+                if trimmed.contains("/*") && !trimmed.contains("*/") {
+                    in_block_comment = true;
+                }
+                if trimmed.contains("*/") {
+                    in_block_comment = false;
+                }
+                prev_line_is_tabs = false;
+                prev_line_leading_count = 0;
+                continue;
+            }
+            if in_block_comment {
+                if trimmed.contains("*/") {
+                    in_block_comment = false;
+                }
+                prev_line_is_tabs = false;
+                prev_line_leading_count = 0;
+                continue;
+            }
+
             let mut c_iter = line.chars();
 
             // Is first character a tab or space?
@@ -1611,6 +1645,29 @@ mod test {
                 tab_width
             ),
             None
+        );
+    }
+
+    #[test]
+    fn test_auto_detect_indent_style_ignores_block_comment_continuation() {
+        // Regression test for #9556: the leading whitespace of block-comment
+        // continuation lines (` * ...` inside a `/** ... */` doc comment) must
+        // not be counted as a one-space indentation increase. Otherwise small
+        // files that make heavy use of such doc comments (e.g. Solidity, Nix)
+        // are detected as 1-space indented instead of their real indentation.
+        let doc = Rope::from(
+            r#"/**
+ * Doc comment.
+ */
+fn main() {
+    let x = 1;
+    let y = 2;
+}
+"#,
+        );
+        assert_eq!(
+            auto_detect_indent_style(&doc),
+            Some(IndentStyle::Spaces(4))
         );
     }
 }
