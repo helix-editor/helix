@@ -88,13 +88,15 @@ Alternatively, Helix can be configured to use arbitrary commands for clipboard i
 
 ```toml
 [editor.clipboard-provider.custom]
-yank = { command = "cat",  args = ["test.txt"] }
-paste = { command = "tee",  args = ["test.txt"] }
-primary-yank = { command = "cat",  args = ["test-primary.txt"] } # optional
-primary-paste = { command = "tee",  args = ["test-primary.txt"] } # optional
+read = { command = "cat",  args = ["test.txt"] }
+write = { command = "tee",  args = ["test.txt"] }
+read-primary = { command = "cat",  args = ["test-primary.txt"] } # optional
+write-primary = { command = "tee",  args = ["test-primary.txt"] } # optional
 ```
 
-For custom commands the contents of the yank/paste is communicated over stdin/stdout.
+`read` is run when Helix reads from the clipboard (for example when pasting) and
+should print the clipboard contents to stdout. `write` is run when Helix writes to
+the clipboard (for example when yanking) and receives the new contents on stdin.
 
 ### `[editor.statusline]` Section
 
