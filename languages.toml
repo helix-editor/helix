@@ -2953,7 +2953,7 @@ indent = { tab-width = 4, unit = "    " }
 
 [[grammar]]
 name = "clean"
-source = { git = "https://github.com/ishaq2321/tree-sitter-clean", rev = "2b0fe49" }
+source = { git = "https://github.com/ishaq2321/tree-sitter-clean", rev = "2b0fe499d4002ba6fb3b8beeb20feccf44f6b976" }
 
 
 [[language]]
