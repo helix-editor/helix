@@ -5,6 +5,7 @@ use helix_core::syntax;
 use helix_view::document::Mode;
 use helix_view::input::KeyEvent;
 use helix_view::keyboard::KeyCode;
+use std::ops::Range;
 use std::sync::Arc;
 use std::{borrow::Cow, ops::RangeFrom};
 use tui::buffer::Buffer as Surface;
@@ -22,6 +23,19 @@ use helix_view::{
 };
 
 type PromptCharHandler = Box<dyn Fn(&mut Prompt, char, &Context)>;
+
+/// An open `<C-r>` register menu.
+///
+/// Tab cycles `names` and records the exact bytes it inserted. Any other edit
+/// drops this state; the next typed character is then ordinary text.
+struct RegisterCompletion {
+    names: Vec<char>,
+    selected: Option<usize>,
+    inserted: Option<Range<usize>>,
+    /// Prompt line and cursor immediately after the last insert.
+    line: String,
+    cursor: usize,
+}
 
 pub type Completion = (RangeFrom<usize>, Span<'static>);
 type CompletionFn = Box<dyn FnMut(&Editor, &str) -> Vec<Completion>>;
@@ -46,9 +60,7 @@ pub struct Prompt {
     callback_fn: CallbackFn,
     pub doc_fn: DocFn,
     next_char_handler: Option<PromptCharHandler>,
-    /// Cursor where `<C-r>` should insert a register. Tab cycles the menu of
-    /// `"<name> <preview>"` labels but inserts the register value here.
-    register_completion_anchor: Option<usize>,
+    register_completion: Option<RegisterCompletion>,
     language: Option<(&'static str, Arc<ArcSwap<syntax::Loader>>)>,
 }
 
@@ -105,7 +117,7 @@ impl Prompt {
             callback_fn: Box::new(callback_fn),
             doc_fn: Box::new(|_| None),
             next_char_handler: None,
-            register_completion_anchor: None,
+            register_completion: None,
             language: None,
         }
     }
@@ -159,8 +171,25 @@ impl Prompt {
     }
 
     pub fn recalculate_completion(&mut self, editor: &Editor) {
+        // Rebuilding completions leaves register-pending mode. The menu labels
+        // are not safe to apply with Tab after the line has changed.
+        self.register_completion = None;
+        self.next_char_handler = None;
         self.exit_selection();
         self.completion = (self.completion_fn)(editor, &self.line);
+    }
+
+    fn in_register_completion(&self) -> bool {
+        self.register_completion.is_some() || self.next_char_handler.is_some()
+    }
+
+    /// Cursor movement cancels `<C-r>` and restores ordinary completions.
+    fn move_cursor_leaving_register(&mut self, movement: Movement, editor: &Editor) {
+        let register_mode = self.in_register_completion();
+        self.move_cursor(movement);
+        if register_mode {
+            self.recalculate_completion(editor);
+        }
     }
 
     /// Compute the cursor position after applying movement
@@ -397,29 +426,53 @@ impl Prompt {
         self.move_end();
     }
 
-    /// Accept the selected `<C-r>` completion.
+    /// Accept the next `<C-r>` menu entry.
     ///
-    /// The menu shows `"<name> <preview>"` so the register can be identified.
-    /// Typing the name inserts the register value at the cursor; tab must do
-    /// the same instead of pasting that label over the whole line.
-    fn insert_register_completion(&mut self, cx: &mut Context, direction: CompletionDirection) {
-        if self.completion.is_empty() {
+    /// The menu label is `"<name> <preview>"`. Tab inserts the register's
+    /// contents, not that label, and a later Tab replaces only the bytes just
+    /// inserted when the line and cursor are still exactly those bytes.
+    fn cycle_register_completion(&mut self, cx: &mut Context, direction: CompletionDirection) {
+        let Some((len, inserted, selected, saved_cursor, saved_line, names)) =
+            self.register_completion.as_ref().map(|pending| {
+                (
+                    pending.names.len(),
+                    pending.inserted.clone(),
+                    pending.selected,
+                    pending.cursor,
+                    pending.line.clone(),
+                    pending.names.clone(),
+                )
+            })
+        else {
+            return;
+        };
+        if len == 0 {
             return;
         }
 
-        let index = match direction {
-            CompletionDirection::Forward => self.selection.map_or(0, |i| i + 1),
-            CompletionDirection::Backward => {
-                self.selection.unwrap_or(0) + self.completion.len() - 1
+        let unchanged = inserted.as_ref().is_some_and(|range| {
+            self.cursor == saved_cursor
+                && self.line == saved_line
+                && range.end <= self.line.len()
+                && self.line.is_char_boundary(range.start)
+                && self.line.is_char_boundary(range.end)
+        });
+        let index = if unchanged {
+            match (selected, direction) {
+                (Some(i), CompletionDirection::Forward) => (i + 1) % len,
+                (Some(i), CompletionDirection::Backward) => (i + len - 1) % len,
+                (None, CompletionDirection::Forward) => 0,
+                (None, CompletionDirection::Backward) => len - 1,
             }
-        } % self.completion.len();
-
-        let had_selection = self.selection.is_some();
-        self.selection = Some(index);
-
-        let Some(register) = self.completion[index].1.content.chars().next() else {
-            return;
+        } else {
+            // The recorded range no longer matches the line. Drop it and
+            // insert at the cursor instead of slicing a stale span.
+            match direction {
+                CompletionDirection::Forward => 0,
+                CompletionDirection::Backward => len - 1,
+            }
         };
+        let register = names[index];
         let value = cx
             .editor
             .registers
@@ -427,23 +480,45 @@ impl Prompt {
             .map(|value| value.into_owned())
             .unwrap_or_default();
 
-        let start = self
-            .register_completion_anchor
-            .unwrap_or(self.cursor)
-            .min(self.line.len());
-        let end = if had_selection {
-            self.cursor.clamp(start, self.line.len())
+        let range = if unchanged {
+            inserted.unwrap()
         } else {
-            start
+            let start = snap_char_boundary(&self.line, self.cursor);
+            start..start
         };
+        let start = snap_char_boundary(&self.line, range.start.min(self.line.len()));
+        let end = snap_char_boundary(&self.line, range.end.min(self.line.len())).max(start);
 
         self.line.replace_range(start..end, &value);
         self.cursor = start + value.len();
+        self.selection = Some(index);
+        // Typing the register name consumes the handler. Tab must too, so the
+        // next character is literal text (`<C-r><tab>x` inserts the value, then x).
+        self.next_char_handler = None;
+
+        let cursor = self.cursor;
+        let line = self.line.clone();
+        let Some(pending) = self.register_completion.as_mut() else {
+            return;
+        };
+        pending.selected = Some(index);
+        pending.inserted = Some(start..cursor);
+        pending.cursor = cursor;
+        pending.line = line;
     }
 
     pub fn exit_selection(&mut self) {
         self.selection = None;
     }
+}
+
+/// Largest index `<= index` that is a char boundary, clamped to `text`.
+fn snap_char_boundary(text: &str, index: usize) -> usize {
+    let mut index = index.min(text.len());
+    while index > 0 && !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
 }
 
 const BASE_WIDTH: u16 = 30;
@@ -676,12 +751,32 @@ impl Component for Prompt {
                 (self.callback_fn)(cx, &self.line, PromptEvent::Abort);
                 return close_fn;
             }
-            alt!('b') | ctrl!(Left) => self.move_cursor(Movement::BackwardWord(1)),
-            alt!('f') | ctrl!(Right) => self.move_cursor(Movement::ForwardWord(1)),
-            ctrl!('b') | key!(Left) => self.move_cursor(Movement::BackwardChar(1)),
-            ctrl!('f') | key!(Right) => self.move_cursor(Movement::ForwardChar(1)),
-            ctrl!('e') | key!(End) => self.move_end(),
-            ctrl!('a') | key!(Home) => self.move_start(),
+            alt!('b') | ctrl!(Left) => {
+                self.move_cursor_leaving_register(Movement::BackwardWord(1), cx.editor)
+            }
+            alt!('f') | ctrl!(Right) => {
+                self.move_cursor_leaving_register(Movement::ForwardWord(1), cx.editor)
+            }
+            ctrl!('b') | key!(Left) => {
+                self.move_cursor_leaving_register(Movement::BackwardChar(1), cx.editor)
+            }
+            ctrl!('f') | key!(Right) => {
+                self.move_cursor_leaving_register(Movement::ForwardChar(1), cx.editor)
+            }
+            ctrl!('e') | key!(End) => {
+                let register_mode = self.in_register_completion();
+                self.move_end();
+                if register_mode {
+                    self.recalculate_completion(cx.editor);
+                }
+            }
+            ctrl!('a') | key!(Home) => {
+                let register_mode = self.in_register_completion();
+                self.move_start();
+                if register_mode {
+                    self.recalculate_completion(cx.editor);
+                }
+            }
             ctrl!('w') | alt!(Backspace) | ctrl!(Backspace) => {
                 self.delete_word_backwards(cx.editor);
                 (self.callback_fn)(cx, &self.line, PromptEvent::Update);
@@ -725,7 +820,18 @@ impl Component for Prompt {
                 }
             }
             key!(Enter) => {
-                if self.selection.is_some() && self.line.ends_with(std::path::MAIN_SEPARATOR) {
+                // A directory completion stays open on Enter so Tab can list it.
+                // A register value that happens to end in '/' is text, same as
+                // when the register name is typed: `<C-r>a` clears the completion
+                // selection, so Enter submits.
+                let register_inserted = self
+                    .register_completion
+                    .as_ref()
+                    .is_some_and(|pending| pending.inserted.is_some());
+                if !register_inserted
+                    && self.selection.is_some()
+                    && self.line.ends_with(std::path::MAIN_SEPARATOR)
+                {
                     self.recalculate_completion(cx.editor);
                 } else {
                     let last_item = self
@@ -757,17 +863,23 @@ impl Component for Prompt {
                 }
             }
             ctrl!('p') | key!(Up) => {
+                if self.in_register_completion() {
+                    self.recalculate_completion(cx.editor);
+                }
                 if let Some(register) = self.history_register {
                     self.change_history(cx, register, CompletionDirection::Backward);
                 }
             }
             ctrl!('n') | key!(Down) => {
+                if self.in_register_completion() {
+                    self.recalculate_completion(cx.editor);
+                }
                 if let Some(register) = self.history_register {
                     self.change_history(cx, register, CompletionDirection::Forward);
                 }
             }
-            key!(Tab) if self.next_char_handler.is_some() => {
-                self.insert_register_completion(cx, CompletionDirection::Forward);
+            key!(Tab) if self.register_completion.is_some() => {
+                self.cycle_register_completion(cx, CompletionDirection::Forward);
                 (self.callback_fn)(cx, &self.line, PromptEvent::Update)
             }
             key!(Tab) => {
@@ -778,24 +890,40 @@ impl Component for Prompt {
                 }
                 (self.callback_fn)(cx, &self.line, PromptEvent::Update)
             }
-            shift!(Tab) if self.next_char_handler.is_some() => {
-                self.insert_register_completion(cx, CompletionDirection::Backward);
+            shift!(Tab) if self.register_completion.is_some() => {
+                self.cycle_register_completion(cx, CompletionDirection::Backward);
                 (self.callback_fn)(cx, &self.line, PromptEvent::Update)
             }
             shift!(Tab) => {
                 self.change_completion_selection(CompletionDirection::Backward);
                 (self.callback_fn)(cx, &self.line, PromptEvent::Update)
             }
-            ctrl!('q') => self.exit_selection(),
+            ctrl!('q') => {
+                let register_mode = self.in_register_completion();
+                self.exit_selection();
+                if register_mode {
+                    self.recalculate_completion(cx.editor);
+                }
+            }
             ctrl!('r') => {
+                let mut names = Vec::new();
                 self.completion = cx
                     .editor
                     .registers
                     .iter_preview()
-                    .map(|(ch, preview)| (0.., format!("{} {}", ch, &preview).into()))
+                    .map(|(ch, preview)| {
+                        names.push(ch);
+                        (0.., format!("{ch} {preview}").into())
+                    })
                     .collect();
                 self.selection = None;
-                self.register_completion_anchor = Some(self.cursor);
+                self.register_completion = Some(RegisterCompletion {
+                    names,
+                    selected: None,
+                    inserted: None,
+                    line: String::new(),
+                    cursor: self.cursor,
+                });
                 self.next_char_handler = Some(Box::new(|prompt, c, context| {
                     prompt.insert_str(
                         &context
