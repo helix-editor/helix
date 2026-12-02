@@ -1,6 +1,7 @@
 use super::*;
 
 use helix_core::diagnostic::Severity;
+use helix_term::application::Application;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn history_completion() -> anyhow::Result<()> {
@@ -30,6 +31,158 @@ async fn prompt_reset_anchor() -> anyhow::Result<()> {
     .await?;
 
     Ok(())
+}
+
+fn assert_prompt_line(app: &Application, expected: &str) {
+    assert_eq!(
+        app.current_prompt_line().as_deref(),
+        Some(expected),
+        "prompt line"
+    );
+}
+
+fn selected_text(app: &Application) -> String {
+    let (view, doc) = helix_view::current_ref!(app.editor);
+    let text = doc.text().slice(..);
+    let range = doc.selection(view.id).primary();
+    text.slice(range.from()..range.to()).to_string()
+}
+
+/// Yank `regval` into register `a`. With only one user register, it is the
+/// first `<C-r>` menu entry; the next entry is the black-hole register.
+#[tokio::test(flavor = "multi_thread")]
+async fn prompt_tab_inserts_register_contents() -> anyhow::Result<()> {
+    // <https://github.com/helix-editor/helix/issues/10892>
+    test_key_sequence_with_input_text(
+        None,
+        ("#[|regval]#", "\"ay/<C-r><tab>", "#[|regval]#"),
+        &|app| assert_prompt_line(app, "regval"),
+        false,
+    )
+    .await?;
+
+    // Typing the name inserts the same text and leaves the prompt open.
+    test_key_sequence_with_input_text(
+        None,
+        ("#[|regval]#", "\"ay/<C-r>a", "#[|regval]#"),
+        &|app| assert_prompt_line(app, "regval"),
+        false,
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn prompt_register_search_selects_match() -> anyhow::Result<()> {
+    test_key_sequence_with_input_text(
+        None,
+        (
+            "#[|regval]#\nother",
+            "\"ayj/<C-r><tab><ret>",
+            "#[|regval]#\nother",
+        ),
+        &|app| {
+            assert!(
+                app.current_prompt_line().is_none(),
+                "search prompt still open"
+            );
+            assert_eq!(selected_text(app), "regval");
+        },
+        false,
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn prompt_register_tab_cycles() -> anyhow::Result<()> {
+    // Second Tab is the black-hole register (empty). Shift-Tab restores `a`.
+    test_key_sequence_with_input_text(
+        None,
+        ("#[|regval]#", "\"ay/<C-r><tab><tab>", "#[|regval]#"),
+        &|app| assert_prompt_line(app, ""),
+        false,
+    )
+    .await?;
+
+    test_key_sequence_with_input_text(
+        None,
+        ("#[|regval]#", "\"ay/<C-r><tab><tab><S-tab>", "#[|regval]#"),
+        &|app| assert_prompt_line(app, "regval"),
+        false,
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn prompt_register_tab_then_char_is_literal() -> anyhow::Result<()> {
+    test_key_sequence_with_input_text(
+        None,
+        ("#[|regval]#", "\"ay/<C-r><tab>x", "#[|regval]#"),
+        &|app| assert_prompt_line(app, "regvalx"),
+        false,
+    )
+    .await?;
+
+    test_key_sequence_with_input_text(
+        None,
+        ("#[|regval]#", "\"ay/<C-r>ax", "#[|regval]#"),
+        &|app| assert_prompt_line(app, "regvalx"),
+        false,
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn prompt_register_tab_inserts_at_cursor() -> anyhow::Result<()> {
+    test_key_sequence_with_input_text(
+        None,
+        ("#[|regval]#", "\"ay/ab<left><C-r><tab>", "#[|regval]#"),
+        &|app| assert_prompt_line(app, "aregvalb"),
+        false,
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn prompt_backspace_leaves_register_completion() -> anyhow::Result<()> {
+    // Cursor sits between `a` and `é`. Backspace leaves that byte index in the
+    // middle of `é`. Search history still completes `é`, so Tab must use that
+    // completion. Keeping the `<C-r>` anchor and treating the completion's
+    // first character as a register name panics in `replace_range`.
+    test_key_sequence_with_input_text(
+        None,
+        (
+            "#[|x]#",
+            "/ésaved<ret>/aé<left><C-r><backspace><tab>",
+            "#[|x]#",
+        ),
+        &|app| assert_prompt_line(app, "ésaved"),
+        false,
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn prompt_register_tab_slash_submits_search() -> anyhow::Result<()> {
+    // Enter after a tab-inserted `dir/` must run the search. A directory
+    // completion would stay open because the line ends in '/'.
+    test_key_sequence_with_input_text(
+        None,
+        (
+            "#[|dir/]#\nkeep",
+            "\"ayj/<C-r><tab><ret>",
+            "#[|dir/]#\nkeep",
+        ),
+        &|app| {
+            assert!(
+                app.current_prompt_line().is_none(),
+                "prompt still open with {:?}",
+                app.current_prompt_line()
+            );
+            assert_eq!(selected_text(app), "dir/");
+        },
+        false,
+    )
+    .await
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -1303,6 +1303,14 @@ impl Application {
         crossterm::event::EventStream::new()
     }
 
+    /// Input line of the open prompt, when integration tests need to read it.
+    #[cfg(feature = "integration")]
+    pub fn current_prompt_line(&self) -> Option<String> {
+        self.compositor
+            .find_ref::<crate::ui::Prompt>()
+            .map(|prompt| prompt.line().clone())
+    }
+
     #[cfg(feature = "integration")]
     pub fn event_stream(&self) -> impl Stream<Item = std::io::Result<TerminalEvent>> + Unpin {
         use std::{
