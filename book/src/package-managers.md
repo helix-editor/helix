@@ -4,6 +4,7 @@
   - [Debian](#debian)
   - [Ubuntu/Mint](#ubuntumint)
   - [Fedora/RHEL](#fedorarhel)
+  - [openSUSE](#opensuse)
   - [Arch Linux extra](#arch-linux-extra)
   - [NixOS](#nixos)
   - [Flatpak](#flatpak)
@@ -46,6 +47,12 @@ If you are running a system older than Ubuntu 22.04, Mint 21, or Debian 12, you 
 
 ```sh
 sudo dnf install helix
+```
+
+### openSUSE
+
+```sh
+sudo zypper install helix
 ```
 
 ### Arch Linux extra
