@@ -33,6 +33,38 @@ async fn prompt_reset_anchor() -> anyhow::Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn prompt_tab_inserts_register_contents() -> anyhow::Result<()> {
+    // <https://github.com/helix-editor/helix/issues/10892>
+    // `<C-r><tab>` in a prompt inserted the menu label (`a regval`), including
+    // the register name, and replaced the whole line. It should insert the
+    // register's contents at the cursor, same as `<C-r>a`.
+    test_key_sequence_with_input_text(
+        None,
+        ("#[|regval]#", "\"ay:echo <C-r><tab><ret>", "#[|regval]#"),
+        &|app| {
+            let (status, &severity) = app.editor.get_status().unwrap();
+            assert_eq!(severity, Severity::Info, "status: {status}");
+            assert_eq!(status.as_ref(), "regval");
+        },
+        false,
+    )
+    .await?;
+
+    // Typing the register name inserts its contents and must keep doing so.
+    test_key_sequence_with_input_text(
+        None,
+        ("#[|regval]#", "\"ay:echo <C-r>a<ret>", "#[|regval]#"),
+        &|app| {
+            let (status, &severity) = app.editor.get_status().unwrap();
+            assert_eq!(severity, Severity::Info, "status: {status}");
+            assert_eq!(status.as_ref(), "regval");
+        },
+        false,
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn keymap_typable_uses_register() -> anyhow::Result<()> {
     let mut config = Config::default();
     config.keys.insert(

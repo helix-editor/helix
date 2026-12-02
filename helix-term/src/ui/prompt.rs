@@ -46,6 +46,9 @@ pub struct Prompt {
     callback_fn: CallbackFn,
     pub doc_fn: DocFn,
     next_char_handler: Option<PromptCharHandler>,
+    /// Cursor where `<C-r>` should insert a register. Tab cycles the menu of
+    /// `"<name> <preview>"` labels but inserts the register value here.
+    register_completion_anchor: Option<usize>,
     language: Option<(&'static str, Arc<ArcSwap<syntax::Loader>>)>,
 }
 
@@ -102,6 +105,7 @@ impl Prompt {
             callback_fn: Box::new(callback_fn),
             doc_fn: Box::new(|_| None),
             next_char_handler: None,
+            register_completion_anchor: None,
             language: None,
         }
     }
@@ -391,6 +395,50 @@ impl Prompt {
         self.line.replace_range(range.clone(), &item.content);
 
         self.move_end();
+    }
+
+    /// Accept the selected `<C-r>` completion.
+    ///
+    /// The menu shows `"<name> <preview>"` so the register can be identified.
+    /// Typing the name inserts the register value at the cursor; tab must do
+    /// the same instead of pasting that label over the whole line.
+    fn insert_register_completion(&mut self, cx: &mut Context, direction: CompletionDirection) {
+        if self.completion.is_empty() {
+            return;
+        }
+
+        let index = match direction {
+            CompletionDirection::Forward => self.selection.map_or(0, |i| i + 1),
+            CompletionDirection::Backward => {
+                self.selection.unwrap_or(0) + self.completion.len() - 1
+            }
+        } % self.completion.len();
+
+        let had_selection = self.selection.is_some();
+        self.selection = Some(index);
+
+        let Some(register) = self.completion[index].1.content.chars().next() else {
+            return;
+        };
+        let value = cx
+            .editor
+            .registers
+            .first(register, cx.editor)
+            .map(|value| value.into_owned())
+            .unwrap_or_default();
+
+        let start = self
+            .register_completion_anchor
+            .unwrap_or(self.cursor)
+            .min(self.line.len());
+        let end = if had_selection {
+            self.cursor.clamp(start, self.line.len())
+        } else {
+            start
+        };
+
+        self.line.replace_range(start..end, &value);
+        self.cursor = start + value.len();
     }
 
     pub fn exit_selection(&mut self) {
@@ -718,12 +766,20 @@ impl Component for Prompt {
                     self.change_history(cx, register, CompletionDirection::Forward);
                 }
             }
+            key!(Tab) if self.next_char_handler.is_some() => {
+                self.insert_register_completion(cx, CompletionDirection::Forward);
+                (self.callback_fn)(cx, &self.line, PromptEvent::Update)
+            }
             key!(Tab) => {
                 self.change_completion_selection(CompletionDirection::Forward);
                 // if single completion candidate is a directory list content in completion
                 if self.completion.len() == 1 && self.line.ends_with(std::path::MAIN_SEPARATOR) {
                     self.recalculate_completion(cx.editor);
                 }
+                (self.callback_fn)(cx, &self.line, PromptEvent::Update)
+            }
+            shift!(Tab) if self.next_char_handler.is_some() => {
+                self.insert_register_completion(cx, CompletionDirection::Backward);
                 (self.callback_fn)(cx, &self.line, PromptEvent::Update)
             }
             shift!(Tab) => {
@@ -738,6 +794,8 @@ impl Component for Prompt {
                     .iter_preview()
                     .map(|(ch, preview)| (0.., format!("{} {}", ch, &preview).into()))
                     .collect();
+                self.selection = None;
+                self.register_completion_anchor = Some(self.cursor);
                 self.next_char_handler = Some(Box::new(|prompt, c, context| {
                     prompt.insert_str(
                         &context
