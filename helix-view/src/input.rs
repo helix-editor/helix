@@ -77,6 +77,16 @@ impl KeyEvent {
         }
     }
 
+    /// The typed character, or `None` if Ctrl or Alt was held (`<C-c>` is not `c`). Ctrl+Alt
+    /// together still gives the character, since Windows terminals send AltGr that way.
+    pub fn unmodified_char(&self) -> Option<char> {
+        let mods = self.modifiers & (KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if mods == KeyModifiers::CONTROL || mods == KeyModifiers::ALT {
+            return None;
+        }
+        self.char()
+    }
+
     /// Format the key in such a way that a concatenated sequence
     /// of keys can be read easily.
     ///
@@ -1070,5 +1080,13 @@ mod test {
         assert!(parse_macro("abc<C-").is_err());
         assert!(parse_macro("abc>123").is_err());
         assert!(parse_macro("wd<foo>").is_err());
+    }
+
+    #[test]
+    fn unmodified_char() {
+        let ch = |key: &str| str::parse::<KeyEvent>(key).unwrap().unmodified_char();
+        assert_eq!(ch("c"), Some('c'));
+        assert_eq!(ch("C-c"), None);
+        assert_eq!(ch("C-A-@"), Some('@'));
     }
 }

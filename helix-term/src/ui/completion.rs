@@ -7,7 +7,7 @@ use crate::{
     },
 };
 use helix_core::snippets::{ActiveSnippet, RenderedSnippet, Snippet};
-use helix_core::{self as core, chars, fuzzy::MATCHER, Change, Transaction};
+use helix_core::{self as core, chars, fuzzy::MATCHER, Assoc, Change, Transaction};
 use helix_lsp::{lsp, util, OffsetEncoding};
 use helix_view::{
     editor::CompleteAction,
@@ -214,7 +214,7 @@ impl Completion {
                     doc.append_changes_to_history(view);
 
                     // item always present here
-                    let (transaction, additional_edits, snippet) = match item.clone() {
+                    let (transaction, additional_edits, snippet, command) = match item.clone() {
                         CompletionItem::Lsp(mut item) => {
                             let language_server = language_server!(item);
 
@@ -238,18 +238,21 @@ impl Completion {
                                 replace_mode,
                             );
                             let add_edits = item.item.additional_text_edits;
+                            let command = item.item.command.map(|command| (command, item.provider));
 
                             (
                                 transaction,
                                 add_edits.map(|edits| (edits, encoding)),
                                 snippet,
+                                command,
                             )
                         }
                         CompletionItem::Other(core::CompletionItem { transaction, .. }) => {
-                            (transaction, None, None)
+                            (transaction, None, None, None)
                         }
                     };
 
+                    let original = doc.text().clone();
                     doc.apply(&transaction, view.id);
                     let placeholder = snippet.is_some();
                     if let Some(snippet) = snippet {
@@ -268,13 +271,32 @@ impl Completion {
                     // TODO: add additional _edits to completion_changes?
                     if let Some((additional_edits, offset_encoding)) = additional_edits {
                         if !additional_edits.is_empty() {
-                            let transaction = util::generate_transaction_from_edits(
-                                doc.text(),
+                            // The spec places these in the text before the completion.
+                            let edits = util::generate_transaction_from_edits(
+                                &original,
                                 additional_edits,
                                 offset_encoding, // TODO: should probably transcode in Client
                             );
+                            let completion = transaction.changes();
+                            let changes: Vec<_> = edits
+                                .changes_iter()
+                                .map(|(from, to, text)| {
+                                    if from == to {
+                                        let pos = completion.map_pos(from, Assoc::Before);
+                                        (pos, pos, text)
+                                    } else {
+                                        let from = completion.map_pos(from, Assoc::After);
+                                        let to = completion.map_pos(to, Assoc::Before).max(from);
+                                        (from, to, text)
+                                    }
+                                })
+                                .collect();
+                            let transaction = Transaction::change(doc.text(), changes.into_iter());
                             doc.apply(&transaction, view.id);
                         }
+                    }
+                    if let Some((command, server_id)) = command {
+                        editor.execute_lsp_command(command, server_id);
                     }
                     // we could have just inserted a trigger char (like a `crate::` completion for rust
                     // so we want to retrigger immediately when accepting a completion.
