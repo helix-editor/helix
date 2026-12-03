@@ -95,7 +95,9 @@ impl Display for Grapheme<'_> {
 ///
 /// Control characters are editable text, but writing them directly to a terminal can move the
 /// cursor or trigger terminal behavior without advancing the cell grid. Replace them with the
-/// one-cell replacement character when rendering.
+/// one-cell replacement character when rendering. Graphemes with zero terminal width are
+/// allocated one cell by [`grapheme_width`], so render them as a blank cell rather than
+/// emitting a character that does not advance the terminal cursor.
 #[must_use]
 pub fn render_grapheme(g: &str) -> Cow<'_, str> {
     if g.chars().any(char::is_control) {
@@ -103,6 +105,8 @@ pub fn render_grapheme(g: &str) -> Cow<'_, str> {
             .map(|ch| if ch.is_control() { '\u{FFFD}' } else { ch })
             .collect::<String>()
             .into()
+    } else if UnicodeWidthStr::width(g) == 0 {
+        " ".into()
     } else {
         g.into()
     }
@@ -370,8 +374,18 @@ mod tests {
     }
 
     #[test]
+    fn render_zero_width_graphemes_as_one_blank_cell() {
+        for zero_width in ["\u{200B}", "\u{200D}", "\u{0301}"] {
+            let rendered = render_grapheme(zero_width);
+            assert_eq!(rendered, " ");
+            assert_eq!(grapheme_width(&rendered), 1);
+        }
+    }
+
+    #[test]
     fn render_regular_graphemes_without_allocating() {
         assert!(matches!(render_grapheme("hello"), Cow::Borrowed("hello")));
         assert_eq!(render_grapheme("界"), "界");
+        assert_eq!(render_grapheme("e\u{0301}"), "e\u{0301}");
     }
 }
