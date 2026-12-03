@@ -2158,7 +2158,7 @@ block-comment-tokens = { start = "{%", end = "%}" }
 
 [[grammar]]
 name = "djot"
-source = { git = "https://github.com/treeman/tree-sitter-djot", rev = "759a61896ccb2200a4becec4443e768638a21d58" }
+source = { git = "https://codeberg.org/treeman/tree-sitter-djot", rev = "531b9b04f0e3e830964ee900a75cc78108c2180b" }
 
 [[language]]
 name = "dart"
