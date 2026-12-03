@@ -1,6 +1,6 @@
 use crate::{
     jsonrpc,
-    lsp::{self, notification::Notification as _},
+    lsp::{self, notification::Notification as _, request::Request as _},
     Error, LanguageServerId, Result,
 };
 use anyhow::Context;
@@ -49,6 +49,9 @@ pub struct Transport {
     inject_tx: UnboundedSender<Payload>,
     /// Notified once the `exit` notification has been flushed to the server's stdin
     shutdown_flushed: Arc<Notify>,
+    /// The server's `config` from the language configuration, used to answer
+    /// `workspace/configuration` requests.
+    config: Option<Value>,
 }
 
 impl Transport {
@@ -59,6 +62,7 @@ impl Transport {
         server_stderr: BufReader<ChildStderr>,
         id: LanguageServerId,
         name: String,
+        config: Option<Value>,
     ) -> (
         UnboundedReceiver<(LanguageServerId, jsonrpc::Call)>,
         UnboundedSender<Payload>,
@@ -78,6 +82,7 @@ impl Transport {
             shutdown_requested: AtomicBool::new(false),
             inject_tx,
             shutdown_flushed: shutdown_flushed.clone(),
+            config,
         };
 
         let transport = Arc::new(transport);
@@ -242,6 +247,31 @@ impl Transport {
                             result: serde_json::Value::Null,
                         },
                     )));
+            }
+            ServerMessage::Call(jsonrpc::Call::MethodCall(method_call))
+                if method_call.method == lsp::request::WorkspaceConfiguration::METHOD =>
+            {
+                // The answer only depends on the server's config, which is fixed when the
+                // server starts, so it is sent from here rather than from the application
+                // event loop. That loop can be blocked waiting on this same server, for
+                // example while `:wq` waits for formatting, and some servers (such as
+                // yaml-language-server) only format once they have their configuration.
+                let output = match method_call.params.parse() {
+                    Ok(params) => jsonrpc::Output::Success(jsonrpc::Success {
+                        jsonrpc: Some(jsonrpc::Version::V2),
+                        id: method_call.id,
+                        result: workspace_configuration(self.config.as_ref(), &params),
+                    }),
+                    Err(error) => {
+                        error!("{language_server_name} <- malformed workspace/configuration request: {error}");
+                        jsonrpc::Output::Failure(jsonrpc::Failure {
+                            jsonrpc: Some(jsonrpc::Version::V2),
+                            id: method_call.id,
+                            error,
+                        })
+                    }
+                };
+                let _ = self.inject_tx.send(Payload::Response(output));
             }
             ServerMessage::Call(call) => {
                 client_tx
@@ -506,5 +536,154 @@ impl Transport {
                 }
             }
         }
+    }
+}
+
+/// Builds the reply to a `workspace/configuration` request: for each item, the part of the
+/// server's config named by the item's dotted `section`, or `null` if there is none.
+fn workspace_configuration(config: Option<&Value>, params: &lsp::ConfigurationParams) -> Value {
+    let result: Vec<_> = params
+        .items
+        .iter()
+        .map(|item| {
+            let mut config = config?;
+            if let Some(section) = item.section.as_ref() {
+                // for some reason some lsps send an empty string (observed in 'vscode-eslint-language-server')
+                if !section.is_empty() {
+                    for part in section.split('.') {
+                        config = config.get(part)?;
+                    }
+                }
+            }
+            Some(config)
+        })
+        .collect();
+    serde_json::json!(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn transport(config: Option<Value>) -> (Transport, UnboundedReceiver<Payload>) {
+        let (inject_tx, inject_rx) = unbounded_channel();
+        let transport = Transport {
+            id: LanguageServerId::default(),
+            name: "test".to_string(),
+            pending_requests: Mutex::new(HashMap::default()),
+            shutdown_requested: AtomicBool::new(false),
+            inject_tx,
+            shutdown_flushed: Arc::new(Notify::new()),
+            config,
+        };
+        (transport, inject_rx)
+    }
+
+    fn server_call(value: Value) -> ServerMessage {
+        let msg: ServerMessage = serde_json::from_value(value).unwrap();
+        assert!(matches!(msg, ServerMessage::Call(_)));
+        msg
+    }
+
+    #[test]
+    fn workspace_configuration_follows_sections() {
+        let config = json!({"yaml": {"format": {"enable": true}}, "editor": {"tabSize": 2}});
+        let items = ["yaml.format", "editor", "", "yaml.missing"]
+            .into_iter()
+            .map(|section| lsp::ConfigurationItem {
+                scope_uri: None,
+                section: Some(section.to_string()),
+            })
+            .chain([lsp::ConfigurationItem::default()])
+            .collect();
+        let params = lsp::ConfigurationParams { items };
+
+        assert_eq!(
+            workspace_configuration(Some(&config), &params),
+            json!([{"enable": true}, {"tabSize": 2}, config, null, config])
+        );
+        assert_eq!(
+            workspace_configuration(None, &params),
+            json!([null, null, null, null, null])
+        );
+    }
+
+    // The editor's event loop can be blocked waiting on the server, for example while `:wq`
+    // waits for formatting, so `workspace/configuration` must be answered without it.
+    #[tokio::test]
+    async fn answers_workspace_configuration_without_the_editor() {
+        let (transport, mut inject_rx) =
+            transport(Some(json!({"yaml": {"format": {"enable": true}}})));
+        let (client_tx, mut client_rx) = unbounded_channel();
+        let call = server_call(json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "workspace/configuration",
+            "params": {"items": [{"section": "yaml"}, {"section": "editor"}]},
+        }));
+
+        transport
+            .process_server_message(&client_tx, call, "test")
+            .await
+            .unwrap();
+
+        match inject_rx.try_recv() {
+            Ok(Payload::Response(jsonrpc::Output::Success(success))) => {
+                assert_eq!(success.id, jsonrpc::Id::Num(7));
+                assert_eq!(success.result, json!([{"format": {"enable": true}}, null]));
+            }
+            other => panic!("expected a success response, got {other:?}"),
+        }
+        assert!(client_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn rejects_malformed_workspace_configuration() {
+        let (transport, mut inject_rx) = transport(None);
+        let (client_tx, mut client_rx) = unbounded_channel();
+        let call = server_call(json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "workspace/configuration",
+            "params": {"items": "yaml"},
+        }));
+
+        transport
+            .process_server_message(&client_tx, call, "test")
+            .await
+            .unwrap();
+
+        match inject_rx.try_recv() {
+            Ok(Payload::Response(jsonrpc::Output::Failure(failure))) => {
+                assert_eq!(failure.id, jsonrpc::Id::Num(8));
+                assert_eq!(failure.error.code, jsonrpc::ErrorCode::InvalidParams);
+            }
+            other => panic!("expected an error response, got {other:?}"),
+        }
+        assert!(client_rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn passes_other_server_requests_to_the_editor() {
+        let (transport, mut inject_rx) = transport(None);
+        let (client_tx, mut client_rx) = unbounded_channel();
+        let call = server_call(json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "workspace/workspaceFolders",
+        }));
+
+        transport
+            .process_server_message(&client_tx, call, "test")
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            client_rx.try_recv(),
+            Ok((_, jsonrpc::Call::MethodCall(jsonrpc::MethodCall { method, .. })))
+                if method == "workspace/workspaceFolders"
+        ));
+        assert!(inject_rx.try_recv().is_err());
     }
 }
