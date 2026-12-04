@@ -224,6 +224,10 @@ impl FromStr for Ini {
                 let mut glob_str = section.replace("**.", "**/*.");
                 if !is_glob_relative(section) {
                     glob_str.insert_str(0, "**/");
+                } else if glob_str.starts_with('/') {
+                    // A leading `/` only anchors the glob to the directory of this file.
+                    // Paths are matched relative to that directory, so drop it.
+                    glob_str.remove(0);
                 }
                 let glob = GlobBuilder::new(&glob_str)
                     .literal_separator(true)
@@ -329,6 +333,43 @@ mod test {
                 insert_final_newline: Some(true),
                 ..Default::default()
             }
+        );
+    }
+
+    #[test]
+    fn leading_slash_test() {
+        // A glob starting with `/` is relative to the directory of the `.editorconfig` file,
+        // so it only matches from that directory down.
+        // <https://spec.editorconfig.org/#glob-expressions>
+        let source = r#"
+        [/top/of/path]
+        indent_size = 2
+
+        [/*.json]
+        indent_size = 3
+        "#;
+
+        assert_eq!(
+            editor_config("top/of/path", source),
+            EditorConfig {
+                tab_width: NonZeroU8::new(2),
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            editor_config("not/top/of/path", source),
+            EditorConfig::default()
+        );
+        assert_eq!(
+            editor_config("package.json", source),
+            EditorConfig {
+                tab_width: NonZeroU8::new(3),
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            editor_config("sub/package.json", source),
+            EditorConfig::default()
         );
     }
 
