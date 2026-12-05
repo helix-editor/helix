@@ -5,6 +5,9 @@ To override global configuration parameters, create a `config.toml` file located
 - Linux and Mac: `~/.config/helix/config.toml`
 - Windows: `%AppData%\helix\config.toml`
 
+On Windows, `%AppData%` already points to the Roaming folder, typically
+`%UserProfile%\AppData\Roaming`.
+
 > 💡 You can easily open the config file by typing `:config-open` within Helix normal mode.
 
 Example config:
