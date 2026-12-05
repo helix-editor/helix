@@ -21,4 +21,5 @@ mod test {
     mod completion;
     mod movement;
     mod splits;
+    mod workspace_trust;
 }
