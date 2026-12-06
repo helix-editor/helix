@@ -113,7 +113,7 @@ pbkit = { command = "pb", args = [ "lsp" ] }
 perlnavigator = { command = "perlnavigator", args= ["--stdio"] }
 pest-language-server = { command = "pest-language-server" }
 pkl-lsp = { command = "pkl-lsp" }
-pony-lsp = { command = "pony-lsp", args = ["--stdio"], config = {defines = [], ponypath = []}}
+pony-lsp = { command = "pony-lsp", args = [], config = {defines = [], ponypath = []}}
 prisma-language-server = { command = "prisma-language-server", args = ["--stdio"], config.prisma.enableDiagnostics = true }
 puppet-languageserver = { command = "puppet-languageserver", args = ["--stdio"] }
 purescript-language-server = { command = "purescript-language-server", args = ["--stdio"] }
@@ -3551,7 +3551,7 @@ name = "matlab"
 source = { git = "https://github.com/acristoffers/tree-sitter-matlab", rev = "c2390a59016f74e7d5f75ef09510768b4f30217e" }
 
 [[language]]
-name = "ponylang"
+name = "pony"
 scope = "source.pony"
 file-types = ["pony"]
 injection-regex = "pony"
@@ -3562,8 +3562,8 @@ block-comment-tokens = { start = "/*", end = "*/" }
 language-servers = [ "pony-lsp" ]
 
 [[grammar]]
-name = "ponylang"
-source = { git = "https://github.com/mfelsche/tree-sitter-ponylang", rev = "ef66b151bc2604f431b5668fcec4747db4290e11" }
+name = "pony"
+source = { git = "https://github.com/tree-sitter-grammars/tree-sitter-pony", rev = "73ff874ae4c9e9b45462673cbc0a1e350e2522a7"}
 
 [[language]]
 name = "dhall"

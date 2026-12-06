@@ -225,7 +225,7 @@
 | pkl | ✓ |  | ✓ |  |  | `pkl-lsp` |
 | po | ✓ | ✓ |  |  |  |  |
 | pod | ✓ |  |  |  |  |  |
-| ponylang | ✓ | ✓ | ✓ |  |  | `pony-lsp` |
+| pony | ✓ | ✓ | ✓ |  |  | `pony-lsp` |
 | powershell | ✓ |  |  |  | ✓ |  |
 | prisma | ✓ | ✓ |  |  |  | `prisma-language-server` |
 | prolog | ✓ |  | ✓ |  |  | `swipl` |
