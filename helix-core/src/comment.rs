@@ -80,10 +80,20 @@ fn find_line_comment(
 
 #[must_use]
 pub fn toggle_line_comments(doc: &Rope, selection: &Selection, token: Option<&str>) -> Transaction {
+    toggle_line_comments_with_spacing(doc, selection, token, true, [])
+}
+
+#[must_use]
+pub fn toggle_line_comments_with_spacing<'a>(
+    doc: &Rope,
+    selection: &Selection,
+    token: Option<&str>,
+    add_space: bool,
+    known_tokens: impl IntoIterator<Item = &'a str>,
+) -> Transaction {
     let text = doc.slice(..);
 
     let token = token.unwrap_or(DEFAULT_COMMENT_TOKEN);
-    let comment = Tendril::from(format!("{} ", token));
 
     let mut lines: Vec<usize> = Vec::with_capacity(selection.len());
 
@@ -98,6 +108,27 @@ pub fn toggle_line_comments(doc: &Rope, selection: &Selection, token: Option<&st
     }
 
     let (commented, to_change, min, margin) = find_line_comment(token, text, lines);
+
+    let any_line_starts_with = |prefix: &str| {
+        to_change
+            .iter()
+            .any(|&line| text.line(line).slice(min..).starts_with(prefix))
+    };
+
+    // Uncommenting removes a space only if every line has one after the token.
+    let add_space = add_space
+        || (!commented
+            && (token.ends_with(|c: char| c.is_alphanumeric() || c == '_')
+                || any_line_starts_with(" ")
+                || known_tokens
+                    .into_iter()
+                    .filter_map(|other| other.strip_prefix(token))
+                    .any(|suffix| !suffix.is_empty() && any_line_starts_with(suffix))));
+    let comment = if add_space {
+        Tendril::from(format!("{token} "))
+    } else {
+        Tendril::from(token)
+    };
 
     let mut changes: Vec<Change> = Vec::with_capacity(to_change.len());
 
@@ -410,6 +441,19 @@ mod test {
             selection = selection.map(transaction.changes());
             assert_eq!(doc, "");
             assert!(selection.len() == 1); // to ignore the selection unused warning
+        }
+
+        #[test]
+        fn compact_comments_preserve_uneven_indentation() {
+            let mut doc = Rope::from("  first\n    second\n");
+            let selection = Selection::single(0, doc.len_chars() - 1);
+            toggle_line_comments_with_spacing(&doc, &selection, None, false, []).apply(&mut doc);
+            assert_eq!(doc, "  # first\n  #   second\n");
+
+            let second_line = doc.line_to_char(1);
+            let selection = Selection::single(second_line, second_line);
+            toggle_line_comments_with_spacing(&doc, &selection, None, false, []).apply(&mut doc);
+            assert_eq!(doc, "  # first\n    second\n");
         }
     }
 

@@ -909,6 +909,52 @@ async fn test_toggle_comments_inside_comment_injection() -> anyhow::Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn test_toggle_comments_with_line_comment_space_disabled() -> anyhow::Result<()> {
+    let config = indoc! {r#"
+        [editor]
+        line-comment-space = false
+        lsp.enable = false
+        word-completion.enable = false
+        workspace-trust.level = "insecure"
+    "#}
+    .to_owned();
+    let config = Config::load(
+        Ok(&config),
+        Err(helix_term::config::ConfigLoadError::default()),
+    )
+    .unwrap();
+
+    for case in [
+        (
+            "    #[l|]#et x = 20;\n",
+            ":lang rust<ret><C-c>",
+            "    //#[l|]#et x = 20;\n",
+        ),
+        (
+            "    //#[l|]#et x = 20;\n",
+            ":lang rust<ret><C-c>",
+            "    #[l|]#et x = 20;\n",
+        ),
+        (
+            "    // #[l|]#et x = 20;\n",
+            ":lang rust<ret><C-c>",
+            "    #[l|]#et x = 20;\n",
+        ),
+        ("#[!|]#flag\n", ":lang rust<ret><C-c>", "// #[!|]#flag\n"),
+        ("#[!|]#flag\n", ":lang rust<ret><C-c><C-c>", "#[!|]#flag\n"),
+        (
+            "#[[|]#[text--]]\n",
+            ":lang lua<ret><C-c><C-c>",
+            "#[[|]#[text--]]\n",
+        ),
+    ] {
+        test_with_config(AppBuilder::new().with_config(config.clone()), case).await?;
+    }
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_read_file() -> anyhow::Result<()> {
     let mut file = tempfile::NamedTempFile::new()?;
     let contents_to_read = "some contents";
