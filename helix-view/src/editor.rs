@@ -1354,7 +1354,8 @@ pub enum CompleteAction {
         savepoint: Arc<SavePoint>,
     },
     Applied {
-        trigger_offset: usize,
+        /// The primary cursor when the completion was accepted.
+        cursor_offset: usize,
         changes: Vec<Change>,
         placeholder: bool,
     },

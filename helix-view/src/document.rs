@@ -1816,7 +1816,13 @@ impl Document {
         savepoint
     }
 
-    pub fn restore(&mut self, view: &mut View, savepoint: &SavePoint, emit_lsp_notification: bool) {
+    /// Returns the text back to `savepoint` and returns the changes that did it.
+    pub fn restore(
+        &mut self,
+        view: &mut View,
+        savepoint: &SavePoint,
+        emit_lsp_notification: bool,
+    ) -> ChangeSet {
         assert_eq!(
             savepoint.view, view.id,
             "Savepoint must not be used with a different view!"
@@ -1832,8 +1838,10 @@ impl Document {
         let savepoint_ref = self.savepoints.remove(savepoint_idx);
         let mut revert = savepoint.revert.lock();
         self.apply_inner(&revert, view.id, emit_lsp_notification);
+        let reverted = revert.changes().clone();
         *revert = Transaction::new(self.text()).with_selection(self.selection(view.id).clone());
-        self.savepoints.push(savepoint_ref)
+        self.savepoints.push(savepoint_ref);
+        reverted
     }
 
     fn earlier_later_impl(&mut self, view: &mut View, uk: UndoKind, earlier: bool) -> bool {

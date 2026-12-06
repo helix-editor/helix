@@ -26,7 +26,6 @@ use crate::handlers::completion::{
 };
 use crate::job::{dispatch, dispatch_blocking};
 use crate::ui;
-use crate::ui::editor::InsertEvent;
 
 use super::word;
 
@@ -254,8 +253,6 @@ fn request_completions(
         requests.spawn_blocking(word_completion_request);
     }
 
-    let ui = compositor.find::<ui::EditorView>().unwrap();
-    ui.last_insert.1.push(InsertEvent::RequestCompletion);
     let handle_ = handle.clone();
     let request_completions = async move {
         let mut context = HashMap::new();
