@@ -7,7 +7,7 @@ use crate::{
     },
 };
 use helix_core::snippets::{ActiveSnippet, RenderedSnippet, Snippet};
-use helix_core::{self as core, chars, fuzzy::MATCHER, Assoc, Change, Transaction};
+use helix_core::{self as core, chars, fuzzy::MATCHER, Assoc, Change, ChangeSet, Transaction};
 use helix_lsp::{lsp, util, OffsetEncoding};
 use helix_view::{
     editor::CompleteAction,
@@ -205,11 +205,16 @@ impl Completion {
                     {
                         doc.restore(view, &savepoint, false);
                     }
+                    // '.' repeats the completion relative to the text as it is now
+                    let cursor = doc
+                        .selection(view.id)
+                        .primary()
+                        .cursor(doc.text().slice(..));
 
                     let item = item.unwrap();
                     let context = &editor.handlers.completions.active_completions[&item.provider()];
                     // if more text was entered, remove it
-                    doc.restore(view, &context.savepoint, true);
+                    let reverted = doc.restore(view, &context.savepoint, true);
                     // save an undo checkpoint before the completion
                     doc.append_changes_to_history(view);
 
@@ -263,8 +268,8 @@ impl Completion {
                     }
 
                     editor.last_completion = Some(CompleteAction::Applied {
-                        trigger_offset,
-                        changes: completion_changes(&transaction, trigger_offset),
+                        cursor_offset: cursor,
+                        changes: completion_changes(reverted, &transaction, cursor),
                         placeholder,
                     });
 
@@ -678,9 +683,18 @@ fn lsp_item_to_transaction(
     }
 }
 
-fn completion_changes(transaction: &Transaction, trigger_offset: usize) -> Vec<Change> {
-    transaction
+/// Get the changes at `cursor_offset` that turn the text as it was when the completion
+/// was accepted into the completed text.
+/// `reverted` removes what was typed since the request that the completion answers,
+/// and `transaction` applies the completion.
+fn completion_changes(
+    reverted: ChangeSet,
+    transaction: &Transaction,
+    cursor_offset: usize,
+) -> Vec<Change> {
+    reverted
+        .compose(transaction.changes().clone())
         .changes_iter()
-        .filter(|(start, end, _)| (*start..=*end).contains(&trigger_offset))
+        .filter(|(start, end, _)| (*start..=*end).contains(&cursor_offset))
         .collect()
 }

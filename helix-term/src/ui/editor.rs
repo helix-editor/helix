@@ -50,11 +50,10 @@ pub struct EditorView {
 pub enum InsertEvent {
     Key(KeyEvent),
     CompletionApply {
-        trigger_offset: usize,
+        /// The primary cursor_offset when the completion was accepted.
+        cursor_offset: usize,
         changes: Vec<Change>,
     },
-    TriggerCompletion,
-    RequestCompletion,
 }
 
 impl EditorView {
@@ -1031,43 +1030,23 @@ impl EditorView {
                 for _ in 0..cxt.editor.count.map_or(1, NonZeroUsize::into) {
                     // first execute whatever put us into insert mode
                     self.last_insert.0.execute(cxt);
-                    let mut last_savepoint = None;
-                    let mut last_request_savepoint = None;
                     // then replay the inputs
                     for key in self.last_insert.1.clone() {
                         match key {
                             InsertEvent::Key(key) => self.insert_mode(cxt, key),
                             InsertEvent::CompletionApply {
-                                trigger_offset,
+                                cursor_offset: accepted_at,
                                 changes,
                             } => {
                                 let (view, doc) = current!(cxt.editor);
-
-                                if let Some(last_savepoint) = last_savepoint.as_deref() {
-                                    doc.restore(view, last_savepoint, true);
-                                }
-
                                 let text = doc.text().slice(..);
                                 let cursor = doc.selection(view.id).primary().cursor(text);
 
-                                let shift_position = |pos: usize| -> usize {
-                                    (pos + cursor).saturating_sub(trigger_offset)
-                                };
-
-                                let tx = Transaction::change(
-                                    doc.text(),
-                                    changes.iter().cloned().map(|(start, end, t)| {
-                                        (shift_position(start), shift_position(end), t)
-                                    }),
-                                );
-                                doc.apply(&tx, view.id);
-                            }
-                            InsertEvent::TriggerCompletion => {
-                                last_savepoint = take(&mut last_request_savepoint);
-                            }
-                            InsertEvent::RequestCompletion => {
-                                let (view, doc) = current!(cxt.editor);
-                                last_request_savepoint = Some(doc.savepoint(view));
+                                if let Some(tx) =
+                                    replay_completion(doc.text(), cursor, accepted_at, &changes)
+                                {
+                                    doc.apply(&tx, view.id);
+                                }
                             }
                         }
                     }
@@ -1114,7 +1093,6 @@ impl EditorView {
 
         let area = completion.area(size, editor);
         editor.last_completion = Some(CompleteAction::Triggered);
-        self.last_insert.1.push(InsertEvent::TriggerCompletion);
 
         // TODO : propagate required size on resize to completion too
         self.completion = Some(completion);
@@ -1130,12 +1108,12 @@ impl EditorView {
             match last_completion {
                 CompleteAction::Triggered => (),
                 CompleteAction::Applied {
-                    trigger_offset,
+                    cursor_offset: cursor,
                     changes,
                     placeholder,
                 } => {
                     self.last_insert.1.push(InsertEvent::CompletionApply {
-                        trigger_offset,
+                        cursor_offset: cursor,
                         changes,
                     });
                     on_next_key = placeholder.then_some(Box::new(|cx, key| {
@@ -1764,4 +1742,26 @@ fn canonicalize_key(key: &mut KeyEvent) {
     {
         key.modifiers.remove(KeyModifiers::SHIFT)
     }
+}
+
+/// Moves a completion recorded by `.` (its `changes` relative to the cursor it was accepted at,
+/// `accepted_at`) to `cursor`.
+fn replay_completion(
+    text: &helix_core::Rope,
+    cursor: usize,
+    accepted_at: usize,
+    changes: &[Change],
+) -> Option<Transaction> {
+    // The recorded edit can reach past the text it is replayed into: skip it rather than build an
+    // out-of-bounds transaction.
+    let shift_position = |pos: usize| {
+        (pos + cursor)
+            .checked_sub(accepted_at)
+            .filter(|&pos| pos <= text.len_chars())
+    };
+    let changes = changes
+        .iter()
+        .map(|(start, end, t)| Some((shift_position(*start)?, shift_position(*end)?, t.clone())))
+        .collect::<Option<Vec<_>>>()?;
+    Some(Transaction::change(text, changes.into_iter()))
 }
