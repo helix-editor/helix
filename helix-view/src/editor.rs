@@ -363,6 +363,8 @@ pub struct Config {
     /// `true` if helix should automatically add a line comment token if you're currently in a comment
     /// and press `enter`.
     pub continue_comments: bool,
+    /// Add a space after the token when toggling line comments. Defaults to true.
+    pub line_comment_space: bool,
     /// Whether to display infoboxes. Defaults to true.
     pub auto_info: bool,
     pub file_picker: FilePickerConfig,
@@ -1198,6 +1200,7 @@ impl Default for Config {
             text_width: 80,
             completion_replace: false,
             continue_comments: true,
+            line_comment_space: true,
             workspace_lsp_roots: Vec::new(),
             default_line_ending: LineEndingConfig::default(),
             insert_final_newline: true,

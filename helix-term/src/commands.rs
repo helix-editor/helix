@@ -5521,14 +5521,35 @@ pub fn completion(cx: &mut Context) {
 }
 
 // comments
-type CommentTransactionFn = fn(
-    line_token: Option<&str>,
-    block_tokens: Option<&[BlockCommentToken]>,
-    doc: &Rope,
-    selection: &Selection,
-) -> Transaction;
+struct CommentContext<'a> {
+    line_token: Option<&'a str>,
+    line_tokens: &'a [String],
+    block_tokens: Option<&'a [BlockCommentToken]>,
+    line_comment_space: bool,
+}
+
+impl CommentContext<'_> {
+    fn toggle_line(&self, doc: &Rope, selection: &Selection) -> Transaction {
+        let known_tokens = self.line_tokens.iter().map(String::as_str).chain(
+            self.block_tokens
+                .into_iter()
+                .flatten()
+                .map(|token| token.start.as_str()),
+        );
+        comment::toggle_line_comments_with_spacing(
+            doc,
+            selection,
+            self.line_token,
+            self.line_comment_space,
+            known_tokens,
+        )
+    }
+}
+
+type CommentTransactionFn = fn(CommentContext<'_>, &Rope, &Selection) -> Transaction;
 
 fn toggle_comments_impl(cx: &mut Context, comment_transaction: CommentTransactionFn) {
+    let line_comment_space = cx.editor.config().line_comment_space;
     let loader: &helix_core::syntax::Loader = &cx.editor.syn_loader.load();
     let (view, doc) = current!(cx.editor);
     let cursor = doc
@@ -5561,18 +5582,22 @@ fn toggle_comments_impl(cx: &mut Context, comment_transaction: CommentTransactio
     // Pick the token the cursor's line is already commented with (longest match, so `///` wins over `//`).
     // If the line isn't commented yet, fall back to the primary token for adding a comment.
     let cursor_line = doc.text().char_to_line(cursor);
-    let line_token: Option<&str> = lang_config
-        .and_then(|lc| lc.comment_tokens.as_ref())
-        .and_then(|tokens| {
-            comment::get_comment_token(doc.text().slice(..), tokens, cursor_line)
-                .or_else(|| tokens.first().map(|token| token.as_str()))
-        });
+    let line_tokens = lang_config
+        .and_then(|lc| lc.comment_tokens.as_deref())
+        .unwrap_or_default();
+    let line_token = comment::get_comment_token(doc.text().slice(..), line_tokens, cursor_line)
+        .or_else(|| line_tokens.first().map(String::as_str));
     let block_tokens: Option<&[BlockCommentToken]> = lang_config
         .and_then(|lc| lc.block_comment_tokens.as_ref())
         .map(|tc| &tc[..]);
 
-    let transaction =
-        comment_transaction(line_token, block_tokens, doc.text(), doc.selection(view.id));
+    let context = CommentContext {
+        line_token,
+        line_tokens,
+        block_tokens,
+        line_comment_space,
+    };
+    let transaction = comment_transaction(context, doc.text(), doc.selection(view.id));
 
     doc.apply(&transaction, view.id);
     exit_select_mode(cx);
@@ -5585,18 +5610,18 @@ fn toggle_comments_impl(cx: &mut Context, comment_transaction: CommentTransactio
 /// 4. all lines not commented and block tokens -> comment uncommented lines
 /// 5. no comment tokens and not block commented -> line comment
 fn toggle_comments(cx: &mut Context) {
-    toggle_comments_impl(cx, |line_token, block_tokens, doc, selection| {
+    toggle_comments_impl(cx, |context, doc, selection| {
         let text = doc.slice(..);
 
         // only have line comment tokens
-        if line_token.is_some() && block_tokens.is_none() {
-            return comment::toggle_line_comments(doc, selection, line_token);
+        if context.line_token.is_some() && context.block_tokens.is_none() {
+            return context.toggle_line(doc, selection);
         }
 
         let split_lines = comment::split_lines_of_selection(text, selection);
 
         let default_block_tokens = &[BlockCommentToken::default()];
-        let block_comment_tokens = block_tokens.unwrap_or(default_block_tokens);
+        let block_comment_tokens = context.block_tokens.unwrap_or(default_block_tokens);
 
         let (line_commented, line_comment_changes) =
             comment::find_block_comments(block_comment_tokens, text, &split_lines);
@@ -5627,7 +5652,7 @@ fn toggle_comments(cx: &mut Context) {
         }
 
         // not commented and only have block comment tokens
-        if line_token.is_none() && block_tokens.is_some() {
+        if context.line_token.is_none() && context.block_tokens.is_some() {
             return comment::create_block_comment_transaction(
                 doc,
                 &split_lines,
@@ -5638,33 +5663,33 @@ fn toggle_comments(cx: &mut Context) {
         }
 
         // not block commented at all and don't have any tokens
-        comment::toggle_line_comments(doc, selection, line_token)
+        context.toggle_line(doc, selection)
     })
 }
 
 fn toggle_line_comments(cx: &mut Context) {
-    toggle_comments_impl(cx, |line_token, block_tokens, doc, selection| {
-        if line_token.is_none() && block_tokens.is_some() {
+    toggle_comments_impl(cx, |context, doc, selection| {
+        if context.line_token.is_none() && context.block_tokens.is_some() {
             let default_block_tokens = &[BlockCommentToken::default()];
-            let block_comment_tokens = block_tokens.unwrap_or(default_block_tokens);
+            let block_comment_tokens = context.block_tokens.unwrap_or(default_block_tokens);
             comment::toggle_block_comments(
                 doc,
                 &comment::split_lines_of_selection(doc.slice(..), selection),
                 block_comment_tokens,
             )
         } else {
-            comment::toggle_line_comments(doc, selection, line_token)
+            context.toggle_line(doc, selection)
         }
     });
 }
 
 fn toggle_block_comments(cx: &mut Context) {
-    toggle_comments_impl(cx, |line_token, block_tokens, doc, selection| {
-        if line_token.is_some() && block_tokens.is_none() {
-            comment::toggle_line_comments(doc, selection, line_token)
+    toggle_comments_impl(cx, |context, doc, selection| {
+        if context.line_token.is_some() && context.block_tokens.is_none() {
+            context.toggle_line(doc, selection)
         } else {
             let default_block_tokens = &[BlockCommentToken::default()];
-            let block_comment_tokens = block_tokens.unwrap_or(default_block_tokens);
+            let block_comment_tokens = context.block_tokens.unwrap_or(default_block_tokens);
             comment::toggle_block_comments(doc, selection, block_comment_tokens)
         }
     });
