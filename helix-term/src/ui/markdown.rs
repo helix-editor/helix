@@ -22,7 +22,7 @@ use helix_view::{
 fn styled_multiline_text<'a>(text: &str, style: Style) -> Text<'a> {
     let spans: Vec<_> = text
         .lines()
-        .map(|line| Span::styled(line.to_string(), style))
+        .map(|line| Span::styled(line.replace('\t', "    "), style))
         .map(Spans::from)
         .collect();
     Text::from(spans)
@@ -388,5 +388,28 @@ impl Component for Markdown {
         let (width, height) = crate::ui::text::required_size(&contents, max_text_width);
 
         Some((width + padding, height + padding))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn markdown(contents: &str) -> Markdown {
+        let loader = helix_core::config::default_lang_loader();
+        Markdown::new(
+            contents.to_string(),
+            Arc::new(ArcSwap::from_pointee(loader)),
+        )
+    }
+
+    #[test]
+    fn code_block_tabs_are_expanded_without_a_theme() {
+        // `required_size` parses without a theme. It must measure tabs the
+        // same way the highlighted render does (four spaces), or the popup
+        // is too small and its last lines are cut off.
+        let md = markdown("```sh\na\tb\n```");
+        let text = md.parse(None);
+        assert_eq!(text.lines[0].width(), "a    b".len());
     }
 }
