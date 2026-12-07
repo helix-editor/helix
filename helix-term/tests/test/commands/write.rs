@@ -585,6 +585,34 @@ async fn test_write_fail_new_path() -> anyhow::Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn test_write_refuses_lossy_decode() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("f.txt");
+    let bytes = b"\xef\xbb\xbfcaf\xe9\n";
+    std::fs::write(&path, bytes)?;
+    let mut app = helpers::AppBuilder::new().with_file(&path, None).build()?;
+
+    test_key_sequences(
+        &mut app,
+        vec![
+            (
+                Some("ix<esc>:w<ret>"),
+                Some(&|app| {
+                    assert!(app.editor.is_err());
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                }),
+            ),
+            (
+                Some(":w!<ret>"),
+                Some(&|_| assert_ne!(std::fs::read(&path).unwrap(), bytes)),
+            ),
+        ],
+        false,
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_write_utf_bom_file() -> anyhow::Result<()> {
     // "ABC" with utf8 bom
     const UTF8_FILE: [u8; 6] = [0xef, 0xbb, 0xbf, b'A', b'B', b'C'];
@@ -596,6 +624,28 @@ async fn test_write_utf_bom_file() -> anyhow::Result<()> {
     edit_file_with_content(&UTF8_FILE).await?;
     edit_file_with_content(&UTF16LE_FILE).await?;
     edit_file_with_content(&UTF16BE_FILE).await?;
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_write_unmappable_char_fails() -> anyhow::Result<()> {
+    let file = helpers::temp_file_with_contents("abc\n")?;
+    let mut config = helpers::test_config();
+    config.editor.atomic_save = false;
+    let mut app = helpers::AppBuilder::new()
+        .with_config(config)
+        .with_file(file.path(), None)
+        .build()?;
+
+    test_key_sequence(
+        &mut app,
+        Some(":encoding latin1<ret>i→<esc>:w<ret>"),
+        Some(&|app| assert!(app.editor.is_err())),
+        false,
+    )
+    .await?;
+    assert_eq!(std::fs::read(file.path())?, b"abc\n");
 
     Ok(())
 }

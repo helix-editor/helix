@@ -16,7 +16,7 @@ use helix_event::TaskController;
 use helix_lsp::util::lsp_pos_to_pos;
 use helix_stdx::faccess::{copy_metadata, readonly};
 use helix_vcs::{DiffHandle, DiffProviderRegistry};
-use once_cell::sync::OnceCell;
+use std::sync::OnceLock;
 use thiserror;
 
 use ::parking_lot::Mutex;
@@ -160,14 +160,15 @@ pub struct Document {
     pub inlay_hints_oudated: bool,
 
     path: Option<PathBuf>,
-    relative_path: OnceCell<Option<PathBuf>>,
+    relative_path: OnceLock<Option<PathBuf>>,
     /// Lazily-computed workspace root for this document (the ancestor that contains a `.git` /
     /// `.svn` / `.jj` / `.helix`). Avoids per-call `find_workspace_in` ancestor walks for hot
     /// consumers like the statusline trust indicator, LSP launch, and DAP launch. Taken in
     /// `set_path` so save-as recomputes.
-    workspace_root: OnceCell<PathBuf>,
+    workspace_root: OnceLock<PathBuf>,
     encoding: &'static encoding::Encoding,
     has_bom: bool,
+    lossy_decode: bool,
 
     pub restore_cursor: bool,
 
@@ -392,9 +393,9 @@ impl Encoder {
         src: &str,
         dst: &mut [u8],
         is_empty: bool,
-    ) -> (encoding::CoderResult, usize, usize) {
+    ) -> (encoding::EncoderResult, usize, usize) {
         if src.is_empty() {
-            return (encoding::CoderResult::InputEmpty, 0, 0);
+            return (encoding::EncoderResult::InputEmpty, 0, 0);
         }
         let mut write_to_buf = |convert: fn(u16) -> [u8; 2]| {
             let to_write = src.char_indices().map(|(indice, char)| {
@@ -414,7 +415,7 @@ impl Encoder {
                 let character_size = utf16_bytes.len();
 
                 if dst.len() <= (total_written + character_size) {
-                    return (encoding::CoderResult::OutputFull, indice, total_written);
+                    return (encoding::EncoderResult::OutputFull, indice, total_written);
                 }
 
                 for character in utf16_bytes {
@@ -423,16 +424,18 @@ impl Encoder {
                 }
             }
 
-            (encoding::CoderResult::InputEmpty, src.len(), total_written)
+            (
+                encoding::EncoderResult::InputEmpty,
+                src.len(),
+                total_written,
+            )
         };
 
         match self {
             Self::Utf16Be => write_to_buf(u16::to_be_bytes),
             Self::Utf16Le => write_to_buf(u16::to_le_bytes),
             Self::EncodingRs(encoder) => {
-                let (code_result, read, written, ..) = encoder.encode_from_utf8(src, dst, is_empty);
-
-                (code_result, read, written)
+                encoder.encode_from_utf8_without_replacement(src, dst, is_empty)
             }
         }
     }
@@ -462,12 +465,21 @@ fn apply_bom(encoding: &'static encoding::Encoding, buf: &mut [u8; BUF_SIZE]) ->
 // its sibling function, `to_writer()`.
 //
 /// Decodes a stream of bytes into UTF-8, returning a `Rope` and the
-/// encoding it was decoded as with BOM information. The optional `encoding`
-/// parameter can be used to override encoding auto-detection.
+/// encoding it was decoded as with BOM information, and whether any bytes were invalid (and
+/// replaced with U+FFFD). The optional `encoding` parameter can be used to override encoding
+/// auto-detection.
 pub fn from_reader<R: std::io::Read + ?Sized>(
     reader: &mut R,
     encoding: Option<&'static Encoding>,
-) -> Result<(Rope, &'static Encoding, bool), io::Error> {
+) -> Result<(Rope, &'static Encoding, bool, bool), io::Error> {
+    if encoding.is_none() {
+        // Detect from the whole file, not just the first chunk.
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes)?;
+        let encoding = detect_encoding(&bytes, true);
+        return from_reader(&mut bytes.as_slice(), Some(encoding));
+    }
+
     // These two buffers are 8192 bytes in size each and are used as
     // intermediaries during the decoding process. Text read into `buf`
     // from `reader` is decoded into `buf_out` as UTF-8. Once either
@@ -499,6 +511,7 @@ pub fn from_reader<R: std::io::Read + ?Sized>(
     // contain valid UTF-8.
     let buf_str = unsafe { std::str::from_utf8_unchecked_mut(&mut buf_out[..]) };
     let mut total_written = 0usize;
+    let mut lossy = false;
     loop {
         let mut total_read = 0usize;
 
@@ -507,7 +520,7 @@ pub fn from_reader<R: std::io::Read + ?Sized>(
         // which would happen in cases where the output buffer is filled to
         // capacity.
         loop {
-            let (result, read, written, ..) = decoder.decode_to_str(
+            let (result, read, written, replaced) = decoder.decode_to_str(
                 &slice[total_read..],
                 &mut buf_str[total_written..],
                 is_empty,
@@ -519,6 +532,7 @@ pub fn from_reader<R: std::io::Read + ?Sized>(
             // the data inside the output buffer would be overwritten.
             total_read += read;
             total_written += written;
+            lossy |= replaced;
             match result {
                 encoding::CoderResult::InputEmpty => {
                     debug_assert_eq!(slice.len(), total_read);
@@ -548,7 +562,7 @@ pub fn from_reader<R: std::io::Read + ?Sized>(
         is_empty = read == 0;
     }
     let rope = builder.finish();
-    Ok((rope, encoding, has_bom))
+    Ok((rope, encoding, has_bom, lossy))
 }
 
 pub fn read_to_string<R: std::io::Read + ?Sized>(
@@ -612,30 +626,37 @@ fn read_and_detect_encoding<R: std::io::Read + ?Sized>(
     buf: &mut [u8],
 ) -> Result<(&'static Encoding, bool, encoding::Decoder, usize), io::Error> {
     let read = reader.read(buf)?;
-    let is_empty = read == 0;
-    let (encoding, has_bom) = encoding
-        .map(|encoding| (encoding, false))
-        .or_else(|| encoding::Encoding::for_bom(buf).map(|(encoding, _bom_size)| (encoding, true)))
-        .unwrap_or_else(|| {
-            let mut encoding_detector =
-                chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Allow);
-            encoding_detector.feed(buf, is_empty);
-            (
-                encoding_detector.guess(None, chardetng::Utf8Detection::Allow),
-                false,
-            )
-        });
-    let decoder = encoding.new_decoder();
+    let buf = &buf[..read];
+    let encoding = encoding.unwrap_or_else(|| detect_encoding(buf, read == 0));
+    // Only strip a BOM that matches the encoding.
+    let has_bom = Encoding::for_bom(buf).is_some_and(|(bom, _)| bom == encoding);
+    let decoder = if has_bom {
+        encoding.new_decoder_with_bom_removal()
+    } else {
+        encoding.new_decoder_without_bom_handling()
+    };
 
     Ok((encoding, has_bom, decoder, read))
+}
+
+fn detect_encoding(buf: &[u8], last: bool) -> &'static Encoding {
+    Encoding::for_bom(buf).map_or_else(
+        || {
+            let mut encoding_detector =
+                chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Allow);
+            encoding_detector.feed(buf, last);
+            encoding_detector.guess(None, chardetng::Utf8Detection::Allow)
+        },
+        |(encoding, _bom_size)| encoding,
+    )
 }
 
 // The documentation and implementation of this function should be up-to-date with
 // its sibling function, `from_reader()`.
 //
 /// Encodes the text inside `rope` into the given `encoding` and writes the
-/// encoded output into `writer.` As a `Rope` can only contain valid UTF-8,
-/// replacement characters may appear in the encoded text.
+/// encoded output into `writer.` Fails on a character the encoding can't represent,
+/// possibly after writing part of the output.
 pub async fn to_writer<'a, W: tokio::io::AsyncWriteExt + Unpin + ?Sized>(
     writer: &'a mut W,
     encoding_with_bom_info: (&'static Encoding, bool),
@@ -682,15 +703,22 @@ pub async fn to_writer<'a, W: tokio::io::AsyncWriteExt + Unpin + ?Sized>(
             total_read += read;
             total_written += written;
             match result {
-                encoding::CoderResult::InputEmpty => {
+                encoding::EncoderResult::InputEmpty => {
                     debug_assert_eq!(chunk.len(), total_read);
                     debug_assert!(buf.len() >= total_written);
                     break;
                 }
-                encoding::CoderResult::OutputFull => {
+                encoding::EncoderResult::OutputFull => {
                     debug_assert!(chunk.len() > total_read);
                     writer.write_all(&buf[..total_written]).await?;
                     total_written = 0;
+                }
+                encoding::EncoderResult::Unmappable(c) => {
+                    bail!(
+                        "{c:?} (U+{:04X}) can't be encoded as {}",
+                        c as u32,
+                        encoding.name()
+                    );
                 }
             }
         }
@@ -734,10 +762,11 @@ impl Document {
             id: DocumentId::default(),
             active_snippet: None,
             path: None,
-            relative_path: OnceCell::new(),
-            workspace_root: OnceCell::new(),
+            relative_path: OnceLock::new(),
+            workspace_root: OnceLock::new(),
             encoding,
             has_bom,
+            lossy_decode: false,
             text,
             selections: HashMap::default(),
             inlay_hints: HashMap::default(),
@@ -811,7 +840,7 @@ impl Document {
         encoding = encoding.or(editor_config.encoding);
 
         // Open the file if it exists, otherwise assume it is a new file (and thus empty).
-        let (rope, encoding, has_bom) = if path.exists() {
+        let (rope, encoding, has_bom, lossy_decode) = if path.exists() {
             let mut file = std::fs::File::open(path)?;
             from_reader(&mut file, encoding)?
         } else {
@@ -819,11 +848,12 @@ impl Document {
                 .line_ending
                 .unwrap_or_else(|| config.load().default_line_ending.into());
             let encoding = encoding.unwrap_or(encoding::UTF_8);
-            (Rope::from(line_ending.as_str()), encoding, false)
+            (Rope::from(line_ending.as_str()), encoding, false, false)
         };
 
         let loader = syn_loader.load();
         let mut doc = Self::from(rope, Some((encoding, has_bom)), config, syn_loader);
+        doc.lossy_decode = lossy_decode;
 
         // set the path and try detecting the language
         doc.set_path(Some(path));
@@ -844,7 +874,7 @@ impl Document {
         editor: &Editor,
     ) -> Option<BoxFuture<'static, Result<Transaction, FormatterError>>> {
         if self.language_config()?.auto_format {
-            self.format(editor)
+            self.format_with(editor, false)
         } else {
             None
         }
@@ -857,6 +887,16 @@ impl Document {
     pub fn format(
         &self,
         editor: &Editor,
+    ) -> Option<BoxFuture<'static, Result<Transaction, FormatterError>>> {
+        self.format_with(editor, true)
+    }
+
+    /// Like [`Document::format`], but without a formatter the document is only re-indented if
+    /// `reindent` is set. Formatting on save doesn't re-indent.
+    fn format_with(
+        &self,
+        editor: &Editor,
+        reindent: bool,
     ) -> Option<BoxFuture<'static, Result<Transaction, FormatterError>>> {
         if let Some((fmt_cmd, fmt_args)) = self
             .language_config()
@@ -947,36 +987,55 @@ impl Document {
         };
 
         let text = self.text.clone();
-        // finds first language server that supports formatting and then formats
-        let language_server = self
+        if let Some(language_server) = self
             .language_servers_with_feature(LanguageServerFeature::Format)
-            .next()?;
-        let offset_encoding = language_server.offset_encoding();
-        let request = language_server.text_document_formatting(
-            self.identifier(),
-            lsp::FormattingOptions {
-                tab_size: self.tab_width() as u32,
-                insert_spaces: matches!(self.indent_style, IndentStyle::Spaces(_)),
-                ..Default::default()
-            },
-            None,
-        )?;
+            .next()
+        {
+            let offset_encoding = language_server.offset_encoding();
+            if let Some(request) = language_server.text_document_formatting(
+                self.identifier(),
+                lsp::FormattingOptions {
+                    tab_size: self.tab_width() as u32,
+                    insert_spaces: matches!(self.indent_style, IndentStyle::Spaces(_)),
+                    ..Default::default()
+                },
+                None,
+            ) {
+                let fut = async move {
+                    let edits = request
+                        .await
+                        .unwrap_or_else(|e| {
+                            log::warn!("LSP formatting failed: {}", e);
+                            Default::default()
+                        })
+                        .unwrap_or_default();
+                    Ok(helix_lsp::util::generate_transaction_from_edits(
+                        &text,
+                        edits,
+                        offset_encoding,
+                    ))
+                };
+                return Some(fut.boxed());
+            }
+        }
 
-        let fut = async move {
-            let edits = request
-                .await
-                .unwrap_or_else(|e| {
-                    log::warn!("LSP formatting failed: {}", e);
-                    Default::default()
-                })
-                .unwrap_or_default();
-            Ok(helix_lsp::util::generate_transaction_from_edits(
-                &text,
-                edits,
-                offset_encoding,
-            ))
-        };
-        Some(fut.boxed())
+        if !reindent {
+            return None;
+        }
+        // Without a formatter, fix the indentation using the indent query.
+        let syntax = self.syntax.as_ref()?;
+        let loader = self.syn_loader.load_full();
+        let query = loader.indent_query(syntax.root_language())?;
+        let changes = helix_core::indent::treesitter_format_changes(
+            query,
+            syntax,
+            &loader,
+            &self.indent_style,
+            self.tab_width(),
+            text.slice(..),
+        );
+        let transaction = helix_core::Transaction::change(&text, changes.into_iter());
+        Some(async move { Ok(transaction) }.boxed())
     }
 
     pub fn save<P: Into<PathBuf>>(
@@ -1012,6 +1071,13 @@ impl Document {
         // state without blocking any further edits.
         let text = self.text().clone();
 
+        if self.lossy_decode && !force {
+            bail!(
+                "invalid {} bytes were replaced with U+FFFD; use :w! to save anyway",
+                self.encoding.name()
+            );
+        }
+
         let path = match path {
             Some(path) => helix_stdx::path::canonicalize(path),
             None => {
@@ -1031,11 +1097,17 @@ impl Document {
         let atomic_save = self.config.load().atomic_save;
 
         let encoding_with_bom_info = (self.encoding, self.has_bom);
+        let check_mtime = !force && self.path.as_ref() == Some(&path);
         let last_saved_time = self.last_saved_time;
 
         // We encode the file according to the `Document`'s encoding.
         let future = async move {
             use tokio::fs;
+            // Find unmappable characters before the file is truncated. UTF-8 and UTF-16 can
+            // encode any character.
+            if encoding_with_bom_info.0.output_encoding() != encoding::UTF_8 {
+                to_writer(&mut tokio::io::sink(), encoding_with_bom_info, &text).await?;
+            }
             if let Some(parent) = path.parent() {
                 // TODO: display a prompt asking the user if the directories should be created
                 if !parent.exists() {
@@ -1048,7 +1120,7 @@ impl Document {
             }
 
             // Protect against overwriting changes made externally
-            if !force {
+            if check_mtime {
                 if let Ok(metadata) = fs::metadata(&path).await {
                     if let Ok(mtime) = metadata.modified() {
                         if last_saved_time < mtime {
@@ -1298,7 +1370,9 @@ impl Document {
         self.detect_readonly();
 
         let mut file = std::fs::File::open(&path)?;
-        let (rope, ..) = from_reader(&mut file, Some(encoding))?;
+        let (rope, _, has_bom, lossy_decode) = from_reader(&mut file, Some(encoding))?;
+        self.has_bom = has_bom;
+        self.lossy_decode = lossy_decode;
 
         // Calculate the difference between the buffer and source text, and apply it.
         // This is not considered a modification of the contents of the file regardless
@@ -1697,8 +1771,6 @@ impl Document {
         if success {
             // reset changeset to fix len
             self.changes = ChangeSet::new(self.text().slice(..));
-            // Sync with changes with the jumplist selections.
-            view.sync_changes(self);
         }
         success
     }
@@ -1784,8 +1856,6 @@ impl Document {
         if success {
             // reset changeset to fix len
             self.changes = ChangeSet::new(self.text().slice(..));
-            // Sync with changes with the jumplist selections.
-            view.sync_changes(self);
         }
         success
     }
@@ -1819,9 +1889,6 @@ impl Document {
         let mut history = self.history.take();
         history.commit_revision(&transaction, &old_state);
         self.history.set(history);
-
-        // Update jumplist entries in the view.
-        view.apply(&transaction, self);
     }
 
     pub fn id(&self) -> DocumentId {
@@ -1860,6 +1927,7 @@ impl Document {
         );
         self.last_saved_revision = rev;
         self.last_saved_time = save_time;
+        self.lossy_decode = false;
     }
 
     /// Get the document's latest saved revision.
@@ -1869,10 +1937,34 @@ impl Document {
 
     /// Get the current revision number
     pub fn get_current_revision(&mut self) -> usize {
+        self.current_revision()
+    }
+
+    pub(crate) fn current_revision(&self) -> usize {
         let history = self.history.take();
         let current_revision = history.current_revision();
         self.history.set(history);
         current_revision
+    }
+
+    /// Maps a selection of the text at history revision `revision` to the current text.
+    pub(crate) fn map_selection_from_revision(
+        &self,
+        selection: &Selection,
+        revision: usize,
+    ) -> Selection {
+        let history = self.history.take();
+        let committed = (history.current_revision() != revision)
+            .then(|| history.changes_since(revision))
+            .flatten();
+        self.history.set(history);
+        let mut selection = selection.clone();
+        if let Some(committed) = committed {
+            selection = selection.map(committed.changes());
+        }
+        selection
+            .map(&self.changes)
+            .ensure_invariants(self.text.slice(..))
     }
 
     /// Corresponding language scope name. Usually `source.<lang>`.
@@ -2704,6 +2796,24 @@ mod test {
             .to_string(),
             helix_core::NATIVE_LINE_ENDING.as_str()
         );
+    }
+
+    #[test]
+    fn detect_encoding_past_first_read() {
+        let mut bytes = b"a\n".repeat(BUF_SIZE);
+        bytes.extend(b"caf\xe9\n");
+        let (rope, encoding, ..) = from_reader(&mut bytes.as_slice(), None).unwrap();
+        assert_eq!(encoding, encoding::WINDOWS_1252);
+        assert!(rope.to_string().ends_with("café\n"));
+    }
+
+    #[test]
+    fn forced_encoding_keeps_foreign_bom_as_text() {
+        let utf8_bom = "\u{feff}é".as_bytes();
+        let (rope, _, has_bom, _) =
+            from_reader(&mut &utf8_bom[..], Some(encoding::WINDOWS_1252)).unwrap();
+        assert_eq!(rope, "ï»¿Ã©");
+        assert!(!has_bom);
     }
 
     macro_rules! decode {

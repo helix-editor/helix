@@ -74,7 +74,14 @@ pub enum SnippetElement {
     Text(Tendril),
 }
 
+const MAX_NESTING: usize = 64;
+
 pub fn parse(s: &str) -> Result<Vec<SnippetElement>, &str> {
+    // The parser recurses once per nesting level. Counting every `${` overestimates the
+    // depth, but no real snippet has that many tabstops.
+    if s.matches("${").count() > MAX_NESTING {
+        return Err(s);
+    }
     snippet().parse(s).and_then(|(remainder, snippet)| {
         if remainder.is_empty() {
             Ok(snippet)
@@ -343,6 +350,13 @@ mod test {
 
     use super::SnippetElement::*;
     use super::*;
+
+    #[test]
+    fn rejects_deep_nesting() {
+        let depth = 100_000;
+        let nested = format!("{}x{}", "${1:".repeat(depth), "}".repeat(depth));
+        assert!(parse(&nested).is_err());
+    }
 
     #[test]
     fn empty_string_is_error() {
