@@ -1209,4 +1209,32 @@ mod test {
         assert_eq!(changes.changes, &[Insert(TEST_CASE.into())]);
         assert_eq!(changes.len_after, TEST_CASE.chars().count());
     }
+    #[test]
+    fn delete_by_and_with_selection_after_nested() {
+        // (0, 10) holds (2, 5); (7, 12) overlaps the first deletion only; the last range must land after "cd".
+        let doc = Rope::from("0123456789abcdef");
+        let selection = Selection::new(
+            smallvec::smallvec![
+                Range::new(0, 1),
+                Range::new(2, 3),
+                Range::new(7, 8),
+                Range::new(14, 15)
+            ],
+            0,
+        );
+        let transaction = Transaction::delete_by_and_with_selection(&doc, &selection, |range| {
+            match range.from() {
+                0 => ((0, 10), None),
+                2 => ((2, 5), None),
+                7 => ((7, 12), None),
+                _ => ((14, 15), None),
+            }
+        });
+        let mut doc2 = doc.clone();
+        assert!(transaction.apply(&mut doc2));
+        assert_eq!(doc2, "cdf");
+        let heads: Vec<_> = transaction.selection().unwrap().ranges().iter().map(|r| r.head).collect();
+        assert_eq!(heads, [0, 2]); // the three ranges at 0 merge
+    }
+
 }
