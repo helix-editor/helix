@@ -296,10 +296,10 @@ impl LineAnnotation for InlineDiagnostics<'_> {
         _line_end_char_idx: usize,
         _line_end_visual_pos: Position,
         _doc_line: usize,
-    ) -> Position {
+    ) -> usize {
         self.state.compute_line_diagnostics();
         let multi = self.state.has_multi(self.width);
-        let diagostic_height: usize = self
+        let diagnostic_height: usize = self
             .state
             .stack
             .drain(..)
@@ -308,6 +308,6 @@ impl LineAnnotation for InlineDiagnostics<'_> {
                 softwrapped_dimensions(diag.message.as_str().trim().into(), &text_fmt).0
             })
             .sum();
-        Position::new(multi as usize + diagostic_height, 0)
+        multi as usize + diagnostic_height
     }
 }
