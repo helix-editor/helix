@@ -170,7 +170,7 @@ pub trait LineAnnotation {
         line_end_char_idx: usize,
         line_end_visual_pos: Position,
         doc_line: usize,
-    ) -> Position;
+    ) -> usize;
 }
 
 #[derive(Debug)]
@@ -411,14 +411,20 @@ impl<'a> TextAnnotations<'a> {
         line_end_visual_pos: Position,
         doc_line: usize,
     ) -> usize {
-        let mut virt_off = Position::new(0, 0);
+        // accumulate the sum of virtual lines added in line_end_visual_pos Position
+        // and store the initial row so we may subtract it later
+        let mut line_end_visual_pos = line_end_visual_pos.clone();
+        let initial_line_end_visual_pos_row = line_end_visual_pos.row;
+
         for (_, layer) in &self.line_annotations {
-            virt_off += unsafe {
+            line_end_visual_pos.row += unsafe {
                 layer
                     .get()
-                    .insert_virtual_lines(char_idx, line_end_visual_pos + virt_off, doc_line)
+                    .insert_virtual_lines(char_idx, line_end_visual_pos, doc_line)
             };
         }
-        virt_off.row
+
+        // calculate how many virtual lines we have added
+        line_end_visual_pos.row - initial_line_end_visual_pos_row
     }
 }
