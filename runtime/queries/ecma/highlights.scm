@@ -99,12 +99,12 @@
 
 [
   "class"
+  "const"
   "let"
   "var"
 ] @keyword.storage.type
 
 [
-  "const"
   "static"
 ] @keyword.storage.modifier
 
