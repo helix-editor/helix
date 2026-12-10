@@ -111,7 +111,6 @@
 [
   "default"
   "yield"
-  "finally"
   "do"
   "await"
 ] @keyword.control
@@ -143,6 +142,7 @@
   "throw"
   "try"
   "catch"
+  "finally"
 ] @keyword.control.exception
 
 ; Variables
