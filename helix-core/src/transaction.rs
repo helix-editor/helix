@@ -312,6 +312,15 @@ impl ChangeSet {
     pub fn invert(&self, original_doc: &Rope) -> Self {
         assert!(original_doc.len_chars() == self.len);
 
+        // An empty change set (e.g. `ChangeSet::new(doc)`) is the identity: so is its inverse.
+        if self.changes.is_empty() {
+            return Self {
+                changes: Vec::new(),
+                len: self.len_after,
+                len_after: self.len,
+            };
+        }
+
         let mut changes = Self::with_capacity(self.changes.len());
 
         let mut pos = 0;
@@ -666,15 +675,24 @@ impl Transaction {
     }
 
     /// Generate a transaction from a set of potentially overlapping deletions
-    /// by merging overlapping deletions together.
+    /// by merging overlapping deletions together. The deletions may be given
+    /// in any order; they are sorted before they are merged.
     pub fn delete<I>(doc: &Rope, deletions: I) -> Self
     where
         I: Iterator<Item = Deletion>,
     {
         let len = doc.len_chars();
 
-        let (lower, upper) = deletions.size_hint();
-        let size = upper.unwrap_or(lower);
+        // The loop below needs the deletions sorted by start. Most callers
+        // already hand in ordered ranges (selection ranges, for example), so
+        // only sort when the input turns out to be unsorted, and keep the
+        // common small case off the heap.
+        let mut deletions: SmallVec<[Deletion; 8]> = deletions.collect();
+        if !deletions.is_sorted() {
+            deletions.sort_unstable();
+        }
+
+        let size = deletions.len();
         let mut changeset = ChangeSet::with_capacity(2 * size + 1); // rough estimate
 
         let mut last = 0;
@@ -1208,5 +1226,49 @@ mod test {
         use Operation::*;
         assert_eq!(changes.changes, &[Insert(TEST_CASE.into())]);
         assert_eq!(changes.len_after, TEST_CASE.chars().count());
+    }
+
+    #[test]
+    fn invert_of_empty_changeset_is_identity() {
+        let doc = Rope::from("hello");
+
+        let cs = ChangeSet::new(doc.slice(..));
+        let inv = cs.invert(&doc);
+
+        assert_eq!(inv.len, 5);
+
+        let mut d = doc.clone();
+        assert!(inv.apply(&mut d));
+        assert_eq!(d, doc);
+    }
+
+    #[test]
+    fn delete_unsorted_ranges() {
+        let doc = Rope::from("0123456789");
+
+        let t = Transaction::delete(&doc, vec![(5, 6), (0, 2)].into_iter());
+
+        let mut d = doc.clone();
+        assert!(t.apply(&mut d));
+        assert_eq!(d, "2346789");
+    }
+
+    #[test]
+    fn delete_duplicate_starts_merges() {
+        let doc = Rope::from("0123456789");
+
+        // Same start, different ends: the merge keeps the longer range.
+        let t = Transaction::delete(&doc, vec![(2, 4), (2, 6)].into_iter());
+
+        let mut d = doc.clone();
+        assert!(t.apply(&mut d));
+        assert_eq!(d, "016789");
+
+        // Same pair in the other order.
+        let t = Transaction::delete(&doc, vec![(2, 6), (2, 4)].into_iter());
+
+        let mut d = doc.clone();
+        assert!(t.apply(&mut d));
+        assert_eq!(d, "016789");
     }
 }
