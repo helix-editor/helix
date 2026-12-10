@@ -111,7 +111,6 @@
 [
   "default"
   "yield"
-  "do"
   "await"
 ] @keyword.control
 
@@ -123,6 +122,7 @@
 ] @keyword.control.conditional
 
 [
+  "do"
   "while"
   "for"
 ] @keyword.control.repeat
