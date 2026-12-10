@@ -675,17 +675,22 @@ impl Transaction {
     }
 
     /// Generate a transaction from a set of potentially overlapping deletions
-    /// by merging overlapping deletions together.
+    /// by merging overlapping deletions together. The deletions may be given
+    /// in any order; they are sorted before they are merged.
     pub fn delete<I>(doc: &Rope, deletions: I) -> Self
     where
         I: Iterator<Item = Deletion>,
     {
         let len = doc.len_chars();
 
-        // The loop below needs the deletions sorted by start: sort them, so that unsorted input is
-        // handled as documented instead of silently dropping ranges.
-        let mut deletions: Vec<Deletion> = deletions.collect();
-        deletions.sort_unstable();
+        // The loop below needs the deletions sorted by start. Most callers
+        // already hand in ordered ranges (selection ranges, for example), so
+        // only sort when the input turns out to be unsorted, and keep the
+        // common small case off the heap.
+        let mut deletions: SmallVec<[Deletion; 8]> = deletions.collect();
+        if !deletions.is_sorted() {
+            deletions.sort_unstable();
+        }
 
         let size = deletions.len();
         let mut changeset = ChangeSet::with_capacity(2 * size + 1); // rough estimate
@@ -1246,5 +1251,24 @@ mod test {
         let mut d = doc.clone();
         assert!(t.apply(&mut d));
         assert_eq!(d, "2346789");
+    }
+
+    #[test]
+    fn delete_duplicate_starts_merges() {
+        let doc = Rope::from("0123456789");
+
+        // Same start, different ends: the merge keeps the longer range.
+        let t = Transaction::delete(&doc, vec![(2, 4), (2, 6)].into_iter());
+
+        let mut d = doc.clone();
+        assert!(t.apply(&mut d));
+        assert_eq!(d, "016789");
+
+        // Same pair in the other order.
+        let t = Transaction::delete(&doc, vec![(2, 6), (2, 4)].into_iter());
+
+        let mut d = doc.clone();
+        assert!(t.apply(&mut d));
+        assert_eq!(d, "016789");
     }
 }
