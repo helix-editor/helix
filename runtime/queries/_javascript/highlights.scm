@@ -34,3 +34,6 @@
 (formal_parameters
   (assignment_pattern
     left: (identifier) @variable.parameter))
+
+(import_specifier "default" @keyword.control.import)
+(export_specifier "default" @keyword.control.import)

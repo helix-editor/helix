@@ -109,7 +109,6 @@
 ] @keyword.storage.modifier
 
 [
-  "default"
   "yield"
   "await"
 ] @keyword.control
@@ -121,6 +120,8 @@
   "case"
 ] @keyword.control.conditional
 
+(switch_default "default" @keyword.control.conditional)
+
 [
   "do"
   "while"
@@ -131,6 +132,8 @@
   "import"
   "export"
 ] @keyword.control.import
+
+(export_statement "default" @keyword.control.import)
 
 [
   "return"
