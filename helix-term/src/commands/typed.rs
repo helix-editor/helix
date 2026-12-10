@@ -6,7 +6,7 @@ use crate::job::Job;
 
 use super::*;
 
-use helix_core::command_line::{Args, Flag, Signature, Token, TokenKind};
+use helix_core::command_line::{Args, Flag, Quote, Signature, Token, TokenKind};
 use helix_core::fuzzy::fuzzy_match;
 use helix_core::indent::MAX_INDENT;
 use helix_core::line_ending;
@@ -4410,7 +4410,9 @@ pub fn complete_command_args(
 /// This is used to handle completions of file or directory names for example. When completing a
 /// file with a space, tab or percent character in the name, the space should be escaped by
 /// quoting the entire token. If the token being completed is already quoted, any quotes within
-/// the completion text should be escaped by doubling them.
+/// the completion text should be escaped by doubling them. For a directory completion the quote
+/// is left open (the completion ends in a trailing separator) so that the next completion can
+/// descend into the directory instead of hitting a terminated token.
 fn quote_completion<'a>(
     token: &Token,
     range: ops::RangeFrom<usize>,
@@ -4427,8 +4429,17 @@ fn quote_completion<'a>(
 
     match token.kind {
         TokenKind::Unquoted if span.content.contains([' ', '\t', '%']) => {
+            // Directory completions end in a trailing separator. Leave the
+            // quote open for those so the next completion can descend into
+            // the directory; closing it would terminate the token and block
+            // further completion.
+            let closing = if span.content.ends_with(std::path::MAIN_SEPARATOR) {
+                ""
+            } else {
+                "'"
+            };
             span.content = Cow::Owned(format!(
-                "'{}{}'",
+                "'{}{}{closing}",
                 // Escape any inner single quotes by doubling them.
                 replace(token.content[..range.start].into(), '\'', "''"),
                 replace(span.content, '\'', "''")
@@ -4437,6 +4448,18 @@ fn quote_completion<'a>(
             // `range.start` above to emulate the replacement that using `range.start` would have
             // done.
             ((offset + token.content_start).., span)
+        }
+        // The token is already single-quoted (for example after completing a
+        // directory name above, which leaves the quote open). A file
+        // completion closes the quote; a directory completion keeps it open
+        // so completion can descend further.
+        TokenKind::Quoted(Quote::Single) => {
+            let is_dir = span.content.ends_with(std::path::MAIN_SEPARATOR);
+            span.content = replace(span.content, '\'', "''");
+            if !is_dir {
+                span.content = Cow::Owned(format!("{}'", span.content));
+            }
+            ((range.start + offset + token.content_start).., span)
         }
         TokenKind::Quoted(quote) => {
             span.content = replace(span.content, quote.char(), quote.escape());
