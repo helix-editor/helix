@@ -1,6 +1,7 @@
 use super::*;
 
 use helix_core::diagnostic::Severity;
+use helix_term::application::Application;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn history_completion() -> anyhow::Result<()> {
@@ -184,4 +185,56 @@ async fn percent_escaping() -> anyhow::Result<()> {
     )
     .await?;
     Ok(())
+}
+
+// Regression test for #15701: completing a directory whose name contains a
+// space must leave the quote open so completion can descend into it, while
+// completing a file closes the quote.
+#[tokio::test(flavor = "multi_thread")]
+async fn complete_path_with_space_in_directory() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::create_dir(dir.path().join("Some Directory"))?;
+    std::fs::write(dir.path().join("Some Directory/inner.txt"), "")?;
+
+    let prefix = dir.path().to_string_lossy().into_owned();
+
+    // Completing the directory name keeps the quote open (no closing quote
+    // after the trailing separator), so a further <tab> can descend.
+    test_key_sequence(
+        &mut AppBuilder::new().build()?,
+        Some(&format!(":open {prefix}/Some<tab>")),
+        Some(&|app| {
+            let line = prompt_line_text(app);
+            assert_eq!(
+                line,
+                format!("open '{prefix}/Some Directory/"),
+                "line: {line}"
+            );
+        }),
+        false,
+    )
+    .await?;
+
+    // Descending into the directory and completing the file inside closes
+    // the quote.
+    test_key_sequence(
+        &mut AppBuilder::new().build()?,
+        Some(&format!(":open {prefix}/Some<tab><tab>")),
+        Some(&|app| {
+            let line = prompt_line_text(app);
+            assert_eq!(
+                line,
+                format!("open '{prefix}/Some Directory/inner.txt'"),
+                "line: {line}"
+            );
+        }),
+        false,
+    )
+    .await?;
+
+    Ok(())
+}
+
+fn prompt_line_text(app: &Application) -> String {
+    app.prompt_line().expect("command prompt should be open")
 }

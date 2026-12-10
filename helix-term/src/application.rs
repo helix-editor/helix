@@ -1324,6 +1324,19 @@ impl Application {
         DummyEventStream
     }
 
+    #[cfg(feature = "integration")]
+    pub fn prompt_line(&self) -> Option<String> {
+        // Test-only helper: `Compositor::find` requires `&mut`, but the
+        // integration harness hands tests a shared `&Application` after key
+        // processing has finished. Reading the prompt line does not mutate
+        // anything, so go through the mutable lookup here.
+        #[allow(invalid_reference_casting)]
+        let this = unsafe { &mut *(self as *const Self as *mut Self) };
+        this.compositor
+            .find::<ui::Prompt>()
+            .map(|prompt| prompt.line().clone())
+    }
+
     pub async fn run<S>(&mut self, input_stream: &mut S) -> Result<i32, Error>
     where
         S: Stream<Item = std::io::Result<TerminalEvent>> + Unpin,
