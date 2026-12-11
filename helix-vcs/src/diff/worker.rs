@@ -8,10 +8,12 @@ use tokio::sync::Notify;
 use tokio::time::{timeout, timeout_at, Duration};
 
 use crate::diff::{
-    DiffInner, Event, RenderLock, ALGORITHM, DIFF_DEBOUNCE_TIME_ASYNC, DIFF_DEBOUNCE_TIME_SYNC,
+    DiffInner, Event, Hunk, RenderLock, ALGORITHM, DIFF_DEBOUNCE_TIME_ASYNC,
+    DIFF_DEBOUNCE_TIME_SYNC,
 };
 
 use super::line_cache::InternedRopeLines;
+use super::moved::find_moved_hunks;
 
 #[cfg(test)]
 mod test;
@@ -21,6 +23,8 @@ pub(super) struct DiffWorker {
     pub diff: Arc<RwLock<DiffInner>>,
     pub diff_finished_notify: Arc<Notify>,
     pub diff_alloc: imara_diff::Diff,
+    pub new_hunks: Vec<Hunk>,
+    pub moved_hunks: Vec<bool>,
 }
 
 impl DiffWorker {
@@ -35,9 +39,7 @@ impl DiffWorker {
 
     pub async fn run(mut self, diff_base: Rope, doc: Rope) {
         let mut interner = InternedRopeLines::new(diff_base, doc);
-        if let Some(lines) = interner.interned_lines() {
-            self.perform_diff(lines);
-        }
+        self.perform_diff(interner.interned_lines());
         self.apply_hunks(interner.diff_base(), interner.doc());
         while let Some(event) = self.channel.recv().await {
             let (doc, diff_base) = self.accumulate_events(event).await;
@@ -49,9 +51,7 @@ impl DiffWorker {
                     interner.update_doc(doc.unwrap())
                 }
 
-                if let Some(lines) = interner.interned_lines() {
-                    self.perform_diff(lines)
-                }
+                self.perform_diff(interner.interned_lines());
             };
 
             // Calculating diffs is computationally expensive and should
@@ -66,20 +66,24 @@ impl DiffWorker {
         }
     }
 
-    /// update the hunks (used by the gutter) by replacing it with `self.new_hunks`.
-    /// `self.new_hunks` is always empty after this function runs.
-    /// To improve performance this function tries to reuse the allocation of the old diff previously stored in `self.line_diffs`
+    /// Publish the new snapshot and retain the previous allocations for the next diff.
     fn apply_hunks(&mut self, diff_base: Rope, doc: Rope) {
         let mut diff = self.diff.write();
         diff.diff_base = diff_base;
         diff.doc = doc;
-        diff.hunks.clear();
-        diff.hunks.extend(self.diff_alloc.hunks());
+        std::mem::swap(&mut diff.hunks, &mut self.new_hunks);
+        std::mem::swap(&mut diff.moved_hunks, &mut self.moved_hunks);
         drop(diff);
         self.diff_finished_notify.notify_waiters();
     }
 
-    fn perform_diff(&mut self, input: &InternedInput<RopeSlice>) {
+    fn perform_diff(&mut self, input: Option<&InternedInput<RopeSlice>>) {
+        self.new_hunks.clear();
+        self.moved_hunks.clear();
+        let Some(input) = input else {
+            return;
+        };
+
         self.diff_alloc.compute_with(
             ALGORITHM,
             &input.before,
@@ -93,6 +97,8 @@ impl DiffWorker {
                 IndentLevel::for_ascii_line(input.interner[token].bytes(), 4)
             }),
         );
+        self.new_hunks.extend(self.diff_alloc.hunks());
+        find_moved_hunks(input, &self.new_hunks, &mut self.moved_hunks);
     }
 }
 

@@ -99,6 +99,9 @@ pub fn diff<'doc>(
     let added = theme.get("diff.plus.gutter");
     let deleted = theme.get("diff.minus.gutter");
     let modified = theme.get("diff.delta.gutter");
+    let moved = theme
+        .try_get_exact("diff.delta.moved.gutter")
+        .or_else(|| theme.try_get_exact("diff.delta.moved"));
     if let Some(diff_handle) = doc.diff_handle() {
         let hunks = diff_handle.load();
         let mut hunk_i = 0;
@@ -133,7 +136,11 @@ pub fn diff<'doc>(
                 };
 
                 write!(out, "{}", icon).unwrap();
-                Some(style)
+                Some(
+                    moved
+                        .filter(|_| hunks.is_hunk_moved(hunk_i))
+                        .unwrap_or(style),
+                )
             },
         )
     } else {

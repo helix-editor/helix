@@ -14,6 +14,7 @@ use crate::diff::worker::DiffWorker;
 pub use imara_diff::Hunk;
 
 mod line_cache;
+mod moved;
 mod worker;
 
 /// A rendering lock passed to the differ the prevents redraws from occurring
@@ -33,6 +34,7 @@ struct DiffInner {
     diff_base: Rope,
     doc: Rope,
     hunks: Vec<Hunk>,
+    moved_hunks: Vec<bool>,
 }
 
 /// Representation of a diff that can be updated.
@@ -56,6 +58,8 @@ impl DiffHandle {
             diff: diff.clone(),
             diff_finished_notify: Arc::default(),
             diff_alloc: imara_diff::Diff::default(),
+            new_hunks: Vec::new(),
+            moved_hunks: Vec::new(),
         };
         let handle = tokio::spawn(worker.run(diff_base, doc));
         let differ = DiffHandle {
@@ -162,6 +166,15 @@ impl Diff<'_> {
             Some(hunk) => hunk.clone(),
             None => Hunk::NONE,
         }
+    }
+
+    /// Returns whether the hunk has a matching move elsewhere in the diff.
+    pub fn is_hunk_moved(&self, n: u32) -> bool {
+        self.diff
+            .moved_hunks
+            .get(n as usize)
+            .copied()
+            .unwrap_or(false)
     }
 
     pub fn len(&self) -> u32 {

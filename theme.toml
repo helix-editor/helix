@@ -40,6 +40,7 @@ tabstop = { modifiers = ["italic"], bg = "bossanova" }
 "diff.plus" = "#35bf86"
 "diff.minus" = "#f22c86"
 "diff.delta" = "#6f44f0"
+"diff.delta.moved.gutter" = "honey"
 
 # TODO: differentiate doc comment
 # concat (ERROR) @error.syntax and "MISSING ;" selectors for errors
