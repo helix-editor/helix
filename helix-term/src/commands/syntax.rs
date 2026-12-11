@@ -24,13 +24,10 @@ use helix_view::{
 };
 use ignore::{DirEntry, WalkBuilder, WalkState};
 
-use crate::{
-    filter_picker_entry,
-    ui::{
-        overlay::overlaid,
-        picker::{Injector, PathOrId},
-        Picker, PickerColumn,
-    },
+use crate::ui::{
+    overlay::overlaid,
+    picker::{Injector, PathOrId},
+    Picker, PickerColumn,
 };
 
 use super::Context;
@@ -242,26 +239,8 @@ pub fn syntax_workspace_symbol_picker(cx: &mut Context) {
         helix_loader::find_workspace().0
     };
 
-    let absolute_root = search_root
-        .canonicalize()
-        .unwrap_or_else(|_| search_root.clone());
-
     let config = cx.editor.config();
-    let dedup_symlinks = config.file_picker.deduplicate_links;
-
-    let mut walk_builder = WalkBuilder::new(&search_root);
-    walk_builder
-        .hidden(config.file_picker.hidden)
-        .parents(config.file_picker.parents)
-        .ignore(config.file_picker.ignore)
-        .follow_links(config.file_picker.follow_symlinks)
-        .git_ignore(config.file_picker.git_ignore)
-        .git_global(config.file_picker.git_global)
-        .git_exclude(config.file_picker.git_exclude)
-        .max_depth(config.file_picker.max_depth)
-        .filter_entry(move |entry| filter_picker_entry(entry, &absolute_root, dedup_symlinks))
-        .add_custom_ignore_filename(helix_loader::config_dir().join("ignore"))
-        .add_custom_ignore_filename(".helix/ignore");
+    let walk_builder = crate::file_picker_walk_builder(&search_root, &config.file_picker);
 
     let mut regex_matcher_builder = RegexMatcherBuilder::new();
     regex_matcher_builder.case_smart(config.search.smart_case);
