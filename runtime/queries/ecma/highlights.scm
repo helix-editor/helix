@@ -80,6 +80,7 @@
   "new"
   "set"
   "target"
+  "meta"
   "with"
 ] @keyword
 
@@ -99,20 +100,17 @@
 
 [
   "class"
+  "const"
   "let"
   "var"
 ] @keyword.storage.type
 
 [
-  "const"
   "static"
 ] @keyword.storage.modifier
 
 [
-  "default"
   "yield"
-  "finally"
-  "do"
   "await"
 ] @keyword.control
 
@@ -123,7 +121,10 @@
   "case"
 ] @keyword.control.conditional
 
+(switch_default "default" @keyword.control.conditional)
+
 [
+  "do"
   "while"
   "for"
 ] @keyword.control.repeat
@@ -132,6 +133,8 @@
   "import"
   "export"
 ] @keyword.control.import
+
+(export_statement "default" @keyword.control.import)
 
 [
   "return"
@@ -143,6 +146,7 @@
   "throw"
   "try"
   "catch"
+  "finally"
 ] @keyword.control.exception
 
 ; Variables
