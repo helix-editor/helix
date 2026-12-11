@@ -428,6 +428,9 @@ Currently unused
 The `diff` gutter option displays colored bars indicating whether a `git` diff represents that a line was added, removed or changed.
 These colors are controlled by the theme attributes `diff.plus`, `diff.minus` and `diff.delta`.
 
+The gutter can also highlight both ends of a moved multi-line block in the same file.
+For moved blocks, the gutter checks `diff.delta.moved.gutter` first, then `diff.delta.moved`, including inherited theme attributes.
+
 Other diff providers will eventually be supported by a future plugin system.
 
 There are currently no options for this section.

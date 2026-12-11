@@ -45,6 +45,7 @@
 
 "diff.plus" = "green"
 "diff.delta" = "yellow"
+"diff.delta.moved.gutter" = "cyan"
 "diff.minus" = "red"
 
 "diagnostic" = { modifiers = ["underlined"] }
