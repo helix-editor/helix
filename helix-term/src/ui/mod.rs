@@ -16,7 +16,6 @@ mod text;
 mod text_decorations;
 
 use crate::compositor::Compositor;
-use crate::filter_picker_entry;
 use crate::job::{self, Callback};
 pub use completion::Completion;
 pub use editor::EditorView;
@@ -226,7 +225,6 @@ pub struct FilePickerData {
 type FilePicker = Picker<PathBuf, FilePickerData>;
 
 pub fn file_picker(editor: &Editor, root: PathBuf) -> FilePicker {
-    use ignore::WalkBuilder;
     use std::time::Instant;
 
     let config = editor.config();
@@ -237,24 +235,10 @@ pub fn file_picker(editor: &Editor, root: PathBuf) -> FilePicker {
 
     let now = Instant::now();
 
-    let dedup_symlinks = config.file_picker.deduplicate_links;
-    let absolute_root = root.canonicalize().unwrap_or_else(|_| root.clone());
-
-    let mut walk_builder = WalkBuilder::new(&root);
+    let mut walk_builder = crate::file_picker_walk_builder(&root, &config.file_picker);
 
     let mut files = walk_builder
-        .hidden(config.file_picker.hidden)
-        .parents(config.file_picker.parents)
-        .ignore(config.file_picker.ignore)
-        .follow_links(config.file_picker.follow_symlinks)
-        .git_ignore(config.file_picker.git_ignore)
-        .git_global(config.file_picker.git_global)
-        .git_exclude(config.file_picker.git_exclude)
         .sort_by_file_name(|name1, name2| name1.cmp(name2))
-        .max_depth(config.file_picker.max_depth)
-        .filter_entry(move |entry| filter_picker_entry(entry, &absolute_root, dedup_symlinks))
-        .add_custom_ignore_filename(helix_loader::config_dir().join("ignore"))
-        .add_custom_ignore_filename(".helix/ignore")
         .types(get_excluded_types())
         .build()
         .filter_map(|entry| {
@@ -386,6 +370,7 @@ fn directory_content(root: &Path, editor: &Editor) -> Result<Vec<(PathBuf, bool)
         .git_ignore(config.file_explorer.git_ignore)
         .git_global(config.file_explorer.git_global)
         .git_exclude(config.file_explorer.git_exclude)
+        .current_dir(crate::git_global_root(root))
         .max_depth(Some(1))
         .add_custom_ignore_filename(helix_loader::config_dir().join("ignore"))
         .add_custom_ignore_filename(".helix/ignore")
@@ -657,7 +642,12 @@ pub mod completers {
 
         let end = input.len()..;
 
-        let files = WalkBuilder::new(&dir)
+        let mut walk_builder = WalkBuilder::new(&dir);
+        if dir.is_absolute() {
+            walk_builder.current_dir(crate::git_global_root(&dir));
+        }
+
+        let files = walk_builder
             .hidden(false)
             .follow_links(false) // We're scanning over depth 1
             .git_ignore(git_ignore)

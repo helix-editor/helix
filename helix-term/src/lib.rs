@@ -99,6 +99,45 @@ fn filter_picker_entry(entry: &DirEntry, root: &Path, dedup_symlinks: bool) -> b
     true
 }
 
+/// Returns the directory against which global gitignore (`core.excludesfile`)
+/// patterns should be resolved when walking `root`.
+///
+/// Git interprets rooted patterns in `core.excludesfile` (e.g. `/foo/bar`)
+/// relative to the repository worktree root. Falling back to `root` avoids
+/// relying on the process's current working directory, which may differ from
+/// `root` (e.g. when opening a subdirectory, another workspace, or a symlinked
+/// working directory).
+pub(crate) fn git_global_root(root: &Path) -> &Path {
+    root.ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or(root)
+}
+
+/// Constructs a `WalkBuilder` configured with `FilePickerConfig` for `root`.
+pub(crate) fn file_picker_walk_builder(
+    root: &Path,
+    config: &helix_view::editor::FilePickerConfig,
+) -> ignore::WalkBuilder {
+    let dedup_symlinks = config.deduplicate_links;
+    let absolute_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+
+    let mut walk_builder = ignore::WalkBuilder::new(root);
+    walk_builder
+        .hidden(config.hidden)
+        .parents(config.parents)
+        .ignore(config.ignore)
+        .follow_links(config.follow_symlinks)
+        .git_ignore(config.git_ignore)
+        .git_global(config.git_global)
+        .git_exclude(config.git_exclude)
+        .current_dir(git_global_root(root))
+        .max_depth(config.max_depth)
+        .filter_entry(move |entry| filter_picker_entry(entry, &absolute_root, dedup_symlinks))
+        .add_custom_ignore_filename(helix_loader::config_dir().join("ignore"))
+        .add_custom_ignore_filename(".helix/ignore");
+    walk_builder
+}
+
 /// Opens URL in external program.
 fn open_external_url_callback(
     url: Url,
@@ -135,7 +174,35 @@ fn open_external_url_callback(
 
 #[cfg(test)]
 mod tests {
-    use super::is_binary;
+    use std::ffi::OsString;
+    use std::fs;
+    use std::path::PathBuf;
+
+    use helix_view::editor::FilePickerConfig;
+
+    use super::{file_picker_walk_builder, is_binary};
+
+    struct EnvVarGuard {
+        key: &'static str,
+        prev: Option<OsString>,
+    }
+
+    impl EnvVarGuard {
+        fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
+            let prev = std::env::var_os(key);
+            std::env::set_var(key, value);
+            Self { key, prev }
+        }
+    }
+
+    impl Drop for EnvVarGuard {
+        fn drop(&mut self) {
+            match &self.prev {
+                Some(v) => std::env::set_var(self.key, v),
+                None => std::env::remove_var(self.key),
+            }
+        }
+    }
 
     #[test]
     fn binary_detection() {
@@ -150,5 +217,72 @@ mod tests {
         assert!(!is_binary(b"\xFF\xFEt\0e\0x\0t\0")); // UTF-16LE
         assert!(!is_binary(b"\x00\x00\xFE\xFFtext")); // UTF-32BE
         assert!(!is_binary(b"\xEF\xBB\xBFtext")); // UTF-8 BOM
+    }
+
+    #[test]
+    fn file_picker_respects_core_excludesfile_rooted_patterns() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let repo = tmp.path().join("repo");
+        let ignored_dir = repo.join("compiler").join("rustc_public").join("src");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        fs::create_dir_all(&ignored_dir).unwrap();
+
+        let kept_file = repo.join("compiler").join("kept.rs");
+        let ignored_file = ignored_dir.join("alloc.rs");
+        fs::write(&kept_file, "fn kept() {}\n").unwrap();
+        fs::write(&ignored_file, "fn vtable_allocation() {}\n").unwrap();
+
+        let excludes_file = home.join(".gitexclude");
+        fs::write(&excludes_file, "/compiler/rustc_public/**\n").unwrap();
+        fs::write(
+            home.join(".gitconfig"),
+            "[core]\n\texcludesfile = ~/.gitexclude\n",
+        )
+        .unwrap();
+
+        let _home_guard = EnvVarGuard::set("HOME", &home);
+        let _userprofile_guard = EnvVarGuard::set("USERPROFILE", &home);
+        let _xdg_guard = EnvVarGuard::set("XDG_CONFIG_HOME", home.join(".config"));
+
+        let collect_files = |root: &std::path::Path, git_global: bool| -> Vec<PathBuf> {
+            let config = FilePickerConfig {
+                git_global,
+                ..Default::default()
+            };
+            file_picker_walk_builder(root, &config)
+                .build()
+                .filter_map(|e| e.ok())
+                .filter(|e| e.path().is_file())
+                .map(|e| e.into_path())
+                .collect()
+        };
+
+        // Walking the repo root from a different process CWD must still apply
+        // rooted patterns in core.excludesfile relative to the repo root.
+        let files = collect_files(&repo, true);
+        assert!(files.contains(&kept_file), "kept file should be included");
+        assert!(
+            !files.contains(&ignored_file),
+            "file matched by core.excludesfile should be excluded when git_global is true"
+        );
+
+        // Walking a subdirectory of the repo must still resolve rooted
+        // core.excludesfile patterns relative to the git repository root.
+        let sub_files = collect_files(&repo.join("compiler"), true);
+        assert!(
+            sub_files.contains(&kept_file),
+            "kept file in subdir should be included"
+        );
+        assert!(
+            !sub_files.contains(&ignored_file),
+            "file in subdir matched by core.excludesfile should be excluded when git_global is true"
+        );
+
+        // Disabling git_global must include the file again.
+        let all_files = collect_files(&repo, false);
+        assert!(all_files.contains(&kept_file));
+        assert!(all_files.contains(&ignored_file));
     }
 }
