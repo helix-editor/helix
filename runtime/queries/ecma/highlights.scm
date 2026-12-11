@@ -80,6 +80,7 @@
   "new"
   "set"
   "target"
+  "meta"
   "with"
 ] @keyword
 
