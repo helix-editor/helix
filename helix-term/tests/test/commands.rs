@@ -276,6 +276,38 @@ async fn test_multi_selection_shell_commands() -> anyhow::Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn test_shell_commands_stderr() -> anyhow::Result<()> {
+    // The stderr of a successful command must not replace its stdout.
+    test((
+        "#[|lorem]#",
+        "|echo foo; echo warning <gt>&2<ret>",
+        "#[|foo]#",
+    ))
+    .await?;
+
+    // A failing command must not put its error message into the document.
+    test(("#[|lorem]#", "|echo oops <gt>&2; exit 1<ret>", "#[|lorem]#")).await?;
+    test(("#[|lorem]#", "!echo oops <gt>&2; exit 1<ret>", "#[|lorem]#")).await?;
+
+    // keep-pipe keeps only the selections for which the command succeeded,
+    // also when the failing command prints to stderr.
+    test((
+        indoc! {"\
+            #[|lorem]#
+            #(|ipsum)#
+            "},
+        "$grep -q lorem || { echo nope <gt>&2; exit 1; }<ret>",
+        indoc! {"\
+            #[|lorem]#
+            ipsum
+            "},
+    ))
+    .await?;
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_undo_redo() -> anyhow::Result<()> {
     // A jumplist selection is created at a point which is undone.
     //
