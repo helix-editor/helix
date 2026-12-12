@@ -26,6 +26,7 @@
   "not"
   "only"
   "or"
+  "of"
 ] @keyword.operator
 
 (attribute_selector (plain_value) @string)
