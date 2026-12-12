@@ -45,6 +45,7 @@
 | cylc | ✓ | ✓ | ✓ |  |  |  |
 | cython | ✓ |  | ✓ | ✓ |  |  |
 | d | ✓ | ✓ | ✓ |  |  | `serve-d` |
+| d2 | ✓ |  | ✓ |  |  |  |
 | dart | ✓ | ✓ | ✓ | ✓ | ✓ | `dart` |
 | dbml | ✓ |  |  |  |  |  |
 | debian | ✓ |  |  |  |  | `debian-lsp` |
