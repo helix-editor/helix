@@ -185,3 +185,37 @@ async fn percent_escaping() -> anyhow::Result<()> {
     .await?;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lsp_restart_respects_disabled_lsp() -> anyhow::Result<()> {
+    let lang_conf = indoc! {r#"
+        [language-server.rust-analyzer]
+        command = "helix-test-missing-language-server"
+    "#};
+    for enabled in [false, true] {
+        let mut config = test_config();
+        config.editor.lsp.enable = enabled;
+        let mut app = AppBuilder::new()
+            .with_config(config)
+            .with_lang_loader(test_syntax_loader(Some(lang_conf.into())))
+            .build()?;
+
+        // Naming the server makes a missing executable observable if a restart was attempted.
+        test_key_sequence(
+            &mut app,
+            Some(":lang rust<ret>:lsp-restart rust-analyzer<ret>"),
+            Some(&|app| {
+                if enabled {
+                    let (message, severity) = app.editor.get_status().unwrap();
+                    assert_eq!(*severity, Severity::Error);
+                    assert!(message.contains("helix-test-missing-language-server"));
+                } else {
+                    assert!(!app.editor.is_err(), "error: {:?}", app.editor.get_status());
+                }
+            }),
+            false,
+        )
+        .await?;
+    }
+    Ok(())
+}
