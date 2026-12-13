@@ -1787,6 +1787,10 @@ fn lsp_restart(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> 
     }
 
     let editor_config = cx.editor.config.load();
+    if !editor_config.lsp.enable {
+        return Ok(());
+    }
+
     let doc = doc!(cx.editor);
     let config = doc
         .language_config()
