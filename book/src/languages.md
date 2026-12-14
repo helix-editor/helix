@@ -76,6 +76,7 @@ These configuration keys are available:
 | `persistent-diagnostic-sources` | An array of LSP diagnostic sources assumed unchanged when the language server resends the same set of diagnostics. Helix can track the position for these diagnostics internally instead. Useful for diagnostics that are recomputed on save.
 | `rainbow-brackets` | Overrides the `editor.rainbow-brackets` config key for the language |
 | `code-actions-on-save`    | List of LSP code actions to be run in order on save, for example `["source.organizeImports"]` |
+| `debugger`            | The debug adapter used for this language. See [Debuggers](./debuggers.md) |
 
 ## Project and LSP root selection
 

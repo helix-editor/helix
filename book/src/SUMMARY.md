@@ -16,6 +16,7 @@
   - [Command line](./command-line.md)
   - [Commands](./commands.md)
   - [Language servers](./lsp.md)
+  - [Debuggers](./debuggers.md)
   - [Language support](./lang-support.md)
   - [Workspace trust](./workspace-trust.md)
 - [Ecosystem](./ecosystem.md)
