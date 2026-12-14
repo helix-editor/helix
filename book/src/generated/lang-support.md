@@ -11,6 +11,7 @@
 | basic | ✓ | ✓ | ✓ | ✓ |  |  |
 | bass | ✓ |  |  |  |  | `bass` |
 | batch | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| bats | ✓ | ✓ | ✓ | ✓ | ✓ | `bash-language-server` |
 | beancount | ✓ |  |  |  |  | `beancount-language-server` |
 | bibtex | ✓ |  |  |  |  | `texlab` |
 | bicep | ✓ |  |  |  |  | `bicep-langserver` |
