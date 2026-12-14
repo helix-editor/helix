@@ -2492,11 +2492,16 @@ fn reflow(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> anyho
         .and_then(|config| config.comment_tokens.as_deref())
         .map(|tokens| tokens.iter().map(String::as_str).collect())
         .unwrap_or_default();
+    let block_comment_tokens = doc
+        .language_config()
+        .and_then(|config| config.block_comment_tokens.as_deref())
+        .unwrap_or_default();
     let options = helix_core::wrap::ReflowOptions {
         text_width,
         tab_width: doc.tab_width(),
         line_ending: doc.line_ending.as_str(),
         comment_tokens: &comment_tokens,
+        block_comment_tokens,
     };
 
     let changes: Vec<_> = doc

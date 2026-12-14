@@ -4,6 +4,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::graphemes::{grapheme_width, tab_width_at};
 use crate::line_ending::line_without_line_ending;
+use crate::syntax::config::BlockCommentToken;
 use crate::{Change, RopeSlice, Tendril};
 
 #[derive(Debug, Clone, Copy)]
@@ -12,6 +13,9 @@ pub struct ReflowOptions<'a> {
     pub tab_width: usize,
     pub line_ending: &'a str,
     pub comment_tokens: &'a [&'a str],
+    /// Lines holding only a block comment delimiter separate paragraphs. Inside `/* ... */`
+    /// style comments a leading `*` is kept at the start of every line, like a comment token.
+    pub block_comment_tokens: &'a [BlockCommentToken],
 }
 
 /// A word of a paragraph, with document char positions.
@@ -31,18 +35,38 @@ fn display_width(s: &str, tab_width: usize) -> usize {
     })
 }
 
-/// Blank lines and lines with only a comment token separate paragraphs.
-fn is_separator(line: &str, comment_tokens: &[&str]) -> bool {
+/// The line comment tokens, plus `*` when a block comment starts with `*` (`/*`, `(*`):
+/// the inner lines of such comments conventionally start with `*`.
+fn line_tokens<'a>(opts: &ReflowOptions<'a>) -> impl Iterator<Item = &'a str> {
+    let block_continuation = opts
+        .block_comment_tokens
+        .iter()
+        .any(|token| token.start.len() > 1 && token.start.ends_with('*'))
+        .then_some("*");
+    opts.comment_tokens
+        .iter()
+        .copied()
+        .chain(block_continuation)
+}
+
+/// Blank lines and lines with only a comment token or block comment delimiter separate
+/// paragraphs. A delimiter padded with extra `*`s (`/**`, `/*****`, `**/`) counts too.
+fn is_separator(line: &str, opts: &ReflowOptions) -> bool {
     let trimmed = line.trim();
-    trimmed.is_empty() || comment_tokens.contains(&trimmed)
+    trimmed.is_empty()
+        || line_tokens(opts).any(|token| token == trimmed)
+        || opts.block_comment_tokens.iter().any(|token| {
+            trimmed
+                .strip_prefix(token.start.as_str())
+                .or_else(|| trimmed.strip_suffix(token.end.as_str()))
+                .is_some_and(|rest| rest.chars().all(|c| c == '*'))
+        })
 }
 
 /// The longest comment token the line starts with.
-fn comment_token<'a>(line: &str, comment_tokens: &[&'a str]) -> Option<&'a str> {
+fn comment_token<'a>(line: &str, opts: &ReflowOptions<'a>) -> Option<&'a str> {
     let line = line.trim_start();
-    comment_tokens
-        .iter()
-        .copied()
+    line_tokens(opts)
         .filter(|token| line.starts_with(token))
         .max_by_key(|token| token.len())
 }
@@ -59,8 +83,8 @@ fn collect_words(
         let line_start = text.line_to_char(line);
         let content = Cow::from(line_without_line_ending(&text, line));
         let trimmed = content.trim_start();
-        let body = content.len() - trimmed.len()
-            + comment_token(&content, opts.comment_tokens).map_or(0, str::len);
+        let body =
+            content.len() - trimmed.len() + comment_token(&content, opts).map_or(0, str::len);
 
         let mut word = None;
         let mut push_word = |start: (usize, usize), end: (usize, usize)| {
@@ -98,12 +122,8 @@ pub fn reflow(
     end_line: usize,
     opts: &ReflowOptions,
 ) -> Vec<Change> {
-    let is_separator = |line: usize| {
-        is_separator(
-            &Cow::from(line_without_line_ending(&text, line)),
-            opts.comment_tokens,
-        )
-    };
+    let is_separator =
+        |line: usize| is_separator(&Cow::from(line_without_line_ending(&text, line)), opts);
 
     let mut changes = Vec::new();
     let mut line = start_line;
@@ -123,7 +143,7 @@ pub fn reflow(
         };
         let first_line = Cow::from(line_without_line_ending(&text, paragraph_start));
         let indent = &first_line[..first_line.len() - first_line.trim_start().len()];
-        let prefix = match comment_token(&first_line, opts.comment_tokens) {
+        let prefix = match comment_token(&first_line, opts) {
             Some(token) => format!("{indent}{token} "),
             None => indent.to_string(),
         };
@@ -163,6 +183,7 @@ mod test {
             tab_width: 4,
             line_ending: "\n",
             comment_tokens: tokens,
+            block_comment_tokens: &[],
         }
     }
 
@@ -300,5 +321,51 @@ mod test {
         let text = "// first para of comment\n//\n// second para of comment";
         let rope = Rope::from(text);
         assert!(reflow_all(&rope, &comment_opts(80, &["//"])).is_empty());
+    }
+
+    /// #16546: the `*` starting each line of a block comment stays there, and the lines
+    /// holding only `/*` or `*/` are left alone.
+    #[test]
+    fn preserves_block_comment_continuation() {
+        let block = [BlockCommentToken::default()];
+        let o = ReflowOptions {
+            block_comment_tokens: &block,
+            ..comment_opts(20, &["//"])
+        };
+        let text = "/*\n * alpha beta gamma delta epsilon zeta eta theta\n * iota kappa\n *\n * lambda mu\n */";
+        let got = reflowed(text, &o);
+        assert_eq!(
+            got,
+            "/*\n * alpha beta gamma\n * delta epsilon\n * zeta eta theta\n * iota kappa\n *\n * lambda mu\n */"
+        );
+        let rope = Rope::from(got.as_str());
+        assert!(reflow_all(&rope, &o).is_empty());
+    }
+
+    /// Doc comments open with `/**` while most languages only list `/*`: that line, and
+    /// banner lines made of stars, still separate paragraphs.
+    #[test]
+    fn block_comment_padded_delimiters() {
+        let block = [BlockCommentToken::default()];
+        let o = ReflowOptions {
+            block_comment_tokens: &block,
+            ..comment_opts(20, &["//"])
+        };
+        let text = "/**\n * alpha beta gamma delta epsilon zeta eta theta\n * iota kappa\n */";
+        assert_eq!(
+            reflowed(text, &o),
+            "/**\n * alpha beta gamma\n * delta epsilon\n * zeta eta theta\n * iota kappa\n */"
+        );
+        let text = "/*****\n * one two\n * three\n *****/";
+        assert_eq!(reflowed(text, &o), "/*****\n * one two three\n *****/");
+    }
+
+    /// Without block comment tokens a leading `*` is an ordinary word, e.g. a Markdown bullet.
+    #[test]
+    fn star_is_a_word_without_block_comments() {
+        assert_eq!(
+            reflowed("* one two\n* three", &opts(80)),
+            "* one two * three"
+        );
     }
 }
