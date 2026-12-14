@@ -50,15 +50,17 @@ fn line_tokens<'a>(opts: &ReflowOptions<'a>) -> impl Iterator<Item = &'a str> {
 }
 
 /// Blank lines and lines with only a comment token or block comment delimiter separate
-/// paragraphs.
+/// paragraphs. A delimiter padded with extra `*`s (`/**`, `/*****`, `**/`) counts too.
 fn is_separator(line: &str, opts: &ReflowOptions) -> bool {
     let trimmed = line.trim();
     trimmed.is_empty()
         || line_tokens(opts).any(|token| token == trimmed)
-        || opts
-            .block_comment_tokens
-            .iter()
-            .any(|token| token.start == trimmed || token.end == trimmed)
+        || opts.block_comment_tokens.iter().any(|token| {
+            trimmed
+                .strip_prefix(token.start.as_str())
+                .or_else(|| trimmed.strip_suffix(token.end.as_str()))
+                .is_some_and(|rest| rest.chars().all(|c| c == '*'))
+        })
 }
 
 /// The longest comment token the line starts with.
@@ -338,6 +340,24 @@ mod test {
         );
         let rope = Rope::from(got.as_str());
         assert!(reflow_all(&rope, &o).is_empty());
+    }
+
+    /// Doc comments open with `/**` while most languages only list `/*`: that line, and
+    /// banner lines made of stars, still separate paragraphs.
+    #[test]
+    fn block_comment_padded_delimiters() {
+        let block = [BlockCommentToken::default()];
+        let o = ReflowOptions {
+            block_comment_tokens: &block,
+            ..comment_opts(20, &["//"])
+        };
+        let text = "/**\n * alpha beta gamma delta epsilon zeta eta theta\n * iota kappa\n */";
+        assert_eq!(
+            reflowed(text, &o),
+            "/**\n * alpha beta gamma\n * delta epsilon\n * zeta eta theta\n * iota kappa\n */"
+        );
+        let text = "/*****\n * one two\n * three\n *****/";
+        assert_eq!(reflowed(text, &o), "/*****\n * one two three\n *****/");
     }
 
     /// Without block comment tokens a leading `*` is an ordinary word, e.g. a Markdown bullet.
