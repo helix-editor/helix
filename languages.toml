@@ -19,6 +19,7 @@ beancount-language-server = { command = "beancount-language-server" }
 bicep-langserver = { command = "bicep-langserver" }
 biome-lsp-proxy = { command = "biome", args = ["lsp-proxy"] }
 bitbake-language-server = { command = "bitbake-language-server" }
+blyx = { command = "blyx", args = ["lsp"] }
 buck2 = { command = "buck2", args = ["lsp"] }
 buf = { command = "buf", args = ["lsp", "serve", "--timeout", "0"] }
 c3-lsp = { command = "c3-lsp" }
@@ -3896,6 +3897,20 @@ indent = { tab-width = 4, unit = "    " }
 [[grammar]]
 name = "blueprint"
 source = { git = "https://gitlab.com/gabmus/tree-sitter-blueprint", rev = "355ef84ef8a958ac822117b652cf4d49bac16c79" }
+
+[[language]]
+name = "blyx"
+scope = "source.blyx"
+file-types = ["blyx"]
+roots = ["Blyx.toml"]
+language-servers = ["blyx"]
+comment-token = "//"
+block-comment-tokens = { start = "/*", end = "*/" }
+indent = { tab-width = 4, unit = "    " }
+
+[[grammar]]
+name = "blyx"
+source = { git = "https://github.com/Blyx-Programming-Language/tree-sitter-blyx", rev = "1f287ec1ead24a95b345c01ff8ba38f354b072c5" }
 
 [[language]]
 name = "forth"
