@@ -185,3 +185,23 @@ async fn percent_escaping() -> anyhow::Result<()> {
     .await?;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn filename_completion_lists_directory_after_forward_slash() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("crates");
+    std::fs::create_dir(&dir)?;
+    std::fs::File::create(dir.join("file.txt"))?;
+    let app = AppBuilder::new().build()?;
+
+    // `/` ends a directory name on every platform, including Windows where
+    // the main separator is `\`.
+    let input = format!("{}/crates/", root.path().display());
+    let completions: Vec<_> = helix_term::ui::completers::filename(&app.editor, &input)
+        .into_iter()
+        .map(|(_, span)| span.content.into_owned())
+        .collect();
+    assert_eq!(completions, ["file.txt"]);
+
+    Ok(())
+}
