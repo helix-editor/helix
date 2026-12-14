@@ -1356,6 +1356,20 @@ comment-token = "#"
 language-servers = [ "bash-language-server" ]
 indent = { tab-width = 2, unit = "  " }
 
+[[language]]
+name = "bats"
+scope = "source.bats"
+injection-regex = "bats"
+file-types = ["bats"]
+shebangs = ["bats"]
+comment-token = "#"
+language-servers = [ "bash-language-server" ]
+indent = { tab-width = 2, unit = "  " }
+
+[[grammar]]
+name = "bats"
+source = { git = "https://github.com/nertzy/tree-sitter-bats", rev = "98c736e390f55ea35ece234e5afa139cb7f8551e" }
+
 [[grammar]]
 name = "bash"
 source = { git = "https://github.com/tree-sitter/tree-sitter-bash", rev = "a06c2e4415e9bc0346c6b86d401879ffb44058f7" }
