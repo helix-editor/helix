@@ -629,10 +629,13 @@ pub mod completers {
         let is_tilde = input == "~";
         let path = helix_stdx::path::expand_tilde(Path::new(input));
 
-        let (dir, file_name) = if input.ends_with(std::path::MAIN_SEPARATOR) {
+        // On Windows `/` is a separator as well as `\`.
+        let (dir, file_name) = if input.ends_with(std::path::is_separator) {
             (path, None)
         } else {
-            let is_period = (input.ends_with((format!("{}.", std::path::MAIN_SEPARATOR)).as_str())
+            let is_period = (input
+                .strip_suffix('.')
+                .is_some_and(|rest| rest.ends_with(std::path::is_separator))
                 && input.len() > 2)
                 || input == ".";
             let file_name = if is_period {
