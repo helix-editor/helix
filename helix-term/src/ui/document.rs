@@ -362,19 +362,28 @@ impl<'a> TextRenderer<'a> {
 
         let in_bounds = self.column_in_bounds(position.col, width);
 
-        if in_bounds {
+        if is_tab {
+            // A tab expands to `width` single-column cells; writing them
+            // individually keeps background styles (selection, cursorline)
+            // across the whole tab and avoids the redraw diff clipping
+            // `render-whitespace` pads. A single `set_grapheme` would pack
+            // them into one wide cell and leave the rest unstyled.
+            //
+            // This also allows drawing only the visible columns of a tab which
+            // is cut off by the edge of the viewport.
+            let start = position.col.max(self.offset.col);
+            let end = (position.col + width).min(self.offset.col + self.viewport.width as usize);
+            if start < end {
+                let x = self.viewport.x + (start - self.offset.col) as u16;
+                let y = self.viewport.y + position.row as u16;
+                let start = char_to_byte_idx(&grapheme, start - position.col);
+                let end = char_to_byte_idx(&grapheme, end - position.col);
+                self.surface.set_tab(x, y, &grapheme[start..end], style);
+            }
+        } else if in_bounds {
             let x = self.viewport.x + (position.col - self.offset.col) as u16;
             let y = self.viewport.y + position.row as u16;
-            if is_tab {
-                // A tab expands to `width` single-column cells; writing them
-                // individually keeps background styles (selection, cursorline)
-                // across the whole tab and avoids the redraw diff clipping
-                // `render-whitespace` pads. A single `set_grapheme` would pack
-                // them into one wide cell and leave the rest unstyled.
-                self.surface.set_tab(x, y, &grapheme, style);
-            } else {
-                self.surface.set_grapheme(x, y, &grapheme, width, style);
-            }
+            self.surface.set_grapheme(x, y, &grapheme, width, style);
         } else if cut_off_start != 0 && cut_off_start < width {
             // partially on screen
             let rect = Rect::new(
@@ -579,5 +588,81 @@ impl<'t> OverlayHighlighter<'t> {
             acc.patch(self.theme.highlight(highlight))
         });
         self.update_pos();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use arc_swap::ArcSwap;
+    use helix_core::Rope;
+    use helix_view::{
+        editor::{Config, WhitespaceRender},
+        graphics::Color,
+    };
+
+    use super::*;
+
+    /// Renders the first line of `text` in a view with the given `width`, scrolled to the
+    /// right by `horizontal_offset` columns. Tabs are 4 columns wide and shown as `→---`.
+    fn render_line(text: &str, width: u16, horizontal_offset: usize) -> Surface {
+        let mut config = Config::default();
+        config.whitespace.render = WhitespaceRender::Basic(WhitespaceRenderValue::All);
+        config.whitespace.characters.tab = '→';
+        config.whitespace.characters.tabpad = '-';
+        config.whitespace.characters.newline = ' ';
+        let doc = Document::from(
+            Rope::from(text),
+            None,
+            Arc::new(ArcSwap::from_pointee(config)),
+            Arc::new(ArcSwap::from_pointee(syntax::Loader::default())),
+        );
+        let theme = Theme::from(toml::Value::from(
+            toml::toml! { "ui.virtual.whitespace" = { bg = "red" } },
+        ));
+
+        let viewport = Rect::new(0, 0, width, 1);
+        // Leave space to the right of the view to notice cells drawn outside of it.
+        let mut surface = Surface::empty(Rect::new(0, 0, width + 4, 1));
+        render_document(
+            &mut surface,
+            viewport,
+            &doc,
+            ViewPosition {
+                horizontal_offset,
+                ..Default::default()
+            },
+            &TextAnnotations::default(),
+            None,
+            Vec::new(),
+            &theme,
+            DecorationManager::default(),
+        );
+        surface
+    }
+
+    fn symbols(surface: &Surface) -> String {
+        let cells = surface.content.iter();
+        cells.map(|cell| cell.symbol.as_str()).collect()
+    }
+
+    #[test]
+    fn partially_visible_tab() {
+        // Completely visible
+        assert_eq!(symbols(&render_line("abcd\t", 8, 0)), "abcd→---    ");
+        // Cut off by the right edge of the view
+        let surface = render_line("abcd\t", 6, 0);
+        assert_eq!(symbols(&surface), "abcd→-    ");
+        let background: Vec<_> = surface.content.iter().map(|cell| cell.bg).collect();
+        assert_eq!(background[4..6], [Color::Red; 2]);
+        assert_eq!(background[6..], [Color::Reset; 4]);
+        // Cut off by the left edge
+        assert_eq!(symbols(&render_line("\tabcd", 6, 1)), "---abc    ");
+        // Cut off by both edges
+        assert_eq!(symbols(&render_line("\tabcd", 2, 1)), "--    ");
+        // Outside of the view
+        assert_eq!(symbols(&render_line("abcd\t", 4, 0)), "abcd    ");
+        assert_eq!(symbols(&render_line("\tabcd", 6, 4)), "abcd      ");
     }
 }
