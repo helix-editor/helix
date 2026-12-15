@@ -105,19 +105,39 @@ pub fn render(context: &mut RenderContext, viewport: Rect, surface: &mut Surface
         })
     }
 
-    // Width of the empty space between the left and center area and between the center and right area.
-    let spacing = 1u16;
-
-    let edge_width = context.parts.left.width().max(context.parts.right.width()) as u16;
-    let center_max_width = viewport.width.saturating_sub(2 * edge_width + 2 * spacing);
-    let center_width = center_max_width.min(context.parts.center.width() as u16);
+    let (center_start, center_width) = center_area(
+        viewport.width as usize,
+        context.parts.left.width(),
+        context.parts.center.width(),
+        context.parts.right.width(),
+    );
 
     surface.set_spans(
-        viewport.x + viewport.width / 2 - center_width / 2,
+        viewport.x + center_start as u16,
         viewport.y,
         &context.parts.center,
-        center_width,
+        center_width as u16,
     );
+}
+
+/// Returns the start and the width of the center section in a status line of the given `width`.
+///
+/// The section is centered in the status line if possible. If the left or the right section
+/// is in the way, it is moved towards the other one. It is only truncated if it doesn't fit
+/// between them.
+fn center_area(width: usize, left: usize, center: usize, right: usize) -> (usize, usize) {
+    // Width of the empty space between the left and center area and between the center and right area.
+    const SPACING: usize = 1;
+
+    let max_width = width.saturating_sub(left + right + 2 * SPACING);
+    let center_width = center.min(max_width);
+    if center_width == 0 {
+        return (0, 0);
+    }
+    let start = (width / 2 - center_width / 2)
+        .min(width - right - SPACING - center_width)
+        .max(left + SPACING);
+    (start, center_width)
 }
 
 fn append<'a>(buffer: &mut Spans<'a>, mut span: Span<'a>, base_style: Style) {
@@ -591,5 +611,28 @@ where
 {
     if context.focused && context.doc.code_action_hints(context.view.id) {
         write(context, " ⋮ ".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn center_area_position() {
+        // Centered in the status line
+        assert_eq!(center_area(80, 0, 10, 0), (35, 10));
+        assert_eq!(center_area(80, 30, 10, 20), (35, 10));
+        // Moved away from the left and the right section
+        assert_eq!(center_area(80, 40, 10, 5), (41, 10));
+        assert_eq!(center_area(80, 5, 10, 40), (29, 10));
+        // Exactly fits between the other sections
+        assert_eq!(center_area(80, 40, 10, 28), (41, 10));
+        // Truncated
+        assert_eq!(center_area(80, 40, 10, 30), (41, 8));
+        // No space left
+        assert_eq!(center_area(80, 40, 10, 38).1, 0);
+        assert_eq!(center_area(80, 60, 10, 60).1, 0);
+        assert_eq!(center_area(0, 0, 10, 0).1, 0);
     }
 }
