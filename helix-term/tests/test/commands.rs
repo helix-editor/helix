@@ -1095,3 +1095,48 @@ async fn test_reflow_selections_in_one_paragraph() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn command_palette_runs_commands_waiting_for_a_key() -> anyhow::Result<()> {
+    test(("#[a|]#b\n", "<space>?surround_add<ret>(", "#[(a)|]#b\n")).await?;
+
+    for goto_word in ["gw", "<space>?goto_word<ret>"] {
+        test((
+            "#[o|]#ne two three\n",
+            format!("{goto_word}ab"),
+            "one two #[three|]#\n",
+        ))
+        .await?;
+    }
+
+    // The callback for the first key registers another one for the second key.
+    test((
+        "#[a|]#b\n",
+        "y<space>?copy_between_registers<ret>\"xd\"xp",
+        "b#[a|]#\n",
+    ))
+    .await?;
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn command_palette_runs_commands_opening_a_layer() -> anyhow::Result<()> {
+    // A prompt
+    test((
+        "#[a|]#\nb\n",
+        "<space>?command_mode<ret>goto 2<ret>",
+        "a\n#[b|]#\n",
+    ))
+    .await?;
+
+    // Another picker
+    test((
+        "#[a|]#b\n",
+        "<space>?command_palette<ret>move_char_right<ret>",
+        "a#[b|]#\n",
+    ))
+    .await?;
+
+    Ok(())
+}
