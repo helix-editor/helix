@@ -3635,7 +3635,10 @@ pub fn command_palette(cx: &mut Context) {
                 ui::PickerColumn::new("doc", |item: &MappableCommand, _| item.doc().into()),
             ];
 
-            let picker = Picker::new(columns, 0, commands, keymap, move |cx, command, _action| {
+            let on_select = move |cx: &mut compositor::Context,
+                                  command: &MappableCommand,
+                                  _action: Action|
+                  -> Option<compositor::Callback> {
                 let mut ctx = Context {
                     register,
                     count,
@@ -3647,6 +3650,14 @@ pub fn command_palette(cx: &mut Context) {
                 let focus = view!(ctx.editor).id;
 
                 command.execute(&mut ctx);
+
+                // The command consumed the last view.
+                if ctx.editor.should_close() {
+                    return None;
+                }
+
+                let callbacks = std::mem::take(&mut ctx.callback);
+                let on_next_key = ctx.on_next_key_callback.take();
 
                 if ctx.editor.tree.contains(focus) {
                     let config = ctx.editor.config();
@@ -3660,7 +3671,24 @@ pub fn command_palette(cx: &mut Context) {
                         doc.append_changes_to_history(view);
                     }
                 }
-            });
+
+                // The command may wait for another key or change the layers. Do both after
+                // the palette is closed, like for a command executed by a key press.
+                Some(Box::new(move |compositor, cx| {
+                    if let Some(on_next_key) = on_next_key {
+                        compositor
+                            .find::<ui::EditorView>()
+                            .unwrap()
+                            .set_on_next_key(on_next_key);
+                    }
+                    for callback in callbacks {
+                        callback(compositor, cx);
+                    }
+                }))
+            };
+
+            let picker = Picker::new(columns, 0, commands, keymap, |_, _, _| {})
+                .with_compositor_callback(on_select);
             compositor.push(Box::new(overlaid(picker)));
         },
     ));

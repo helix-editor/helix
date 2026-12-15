@@ -1432,6 +1432,14 @@ impl EditorView {
             _ => EventResult::Ignored(None),
         }
     }
+
+    /// Sets the callback for the next key press. This is needed for commands which are
+    /// executed by another component, as [`Component::handle_event`] only picks up the
+    /// callbacks of commands it executes itself.
+    pub(crate) fn set_on_next_key(&mut self, callback: (OnKeyCallback, OnKeyCallbackKind)) {
+        self.on_next_key = Some(callback);
+    }
+
     fn on_next_key(
         &mut self,
         kind: OnKeyCallbackKind,
