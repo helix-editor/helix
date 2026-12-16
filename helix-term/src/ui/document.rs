@@ -139,24 +139,40 @@ pub fn render_text(
             overlay_highlighter.advance();
         }
 
-        let grapheme_style = if let GraphemeSource::VirtualText { highlight } = grapheme.source {
-            let mut style = renderer.text_style;
-            if let Some(highlight) = highlight {
-                style = style.patch(theme.highlight(highlight));
+        let grapheme_style = match grapheme.source {
+            GraphemeSource::VirtualText { highlight } => {
+                let mut style = renderer.text_style;
+                if let Some(highlight) = highlight {
+                    style = style.patch(theme.highlight(highlight));
+                }
+                GraphemeStyle {
+                    syntax_style: style,
+                    overlay_style: Style::default(),
+                }
             }
-            GraphemeStyle {
-                syntax_style: style,
-                overlay_style: Style::default(),
+            GraphemeSource::Concealed { highlight, .. } => {
+                let mut style = renderer.text_style;
+                if let Some(highlight) = highlight {
+                    style = style.patch(theme.highlight(highlight));
+                }
+                // Concealed text still represents document characters, so keep
+                // selection and highlight overlays on the replacement text.
+                GraphemeStyle {
+                    syntax_style: style,
+                    overlay_style: overlay_highlighter.style,
+                }
             }
-        } else {
-            GraphemeStyle {
+            GraphemeSource::Document { .. } => GraphemeStyle {
                 syntax_style: syntax_highlighter.style,
                 overlay_style: overlay_highlighter.style,
-            }
+            },
         };
         decorations.decorate_grapheme(renderer, &grapheme);
 
-        let virt = grapheme.is_virtual();
+        // Conceal replacements are drawn like virtual text so whitespace
+        // markers are not applied to them.
+        let virt =
+            grapheme.is_virtual() || matches!(grapheme.source, GraphemeSource::Concealed { .. });
         let grapheme_width = renderer.draw_grapheme(
             &grapheme,
             grapheme_style,

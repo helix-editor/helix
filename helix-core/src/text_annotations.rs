@@ -4,6 +4,8 @@ use std::fmt::Debug;
 use std::ops::Range;
 use std::ptr::NonNull;
 
+use smallvec::SmallVec;
+
 use crate::doc_formatter::FormattedGrapheme;
 use crate::syntax::{Highlight, OverlayHighlights};
 use crate::{Position, Tendril};
@@ -75,6 +77,29 @@ impl Overlay {
         Self {
             char_idx,
             grapheme: grapheme.into(),
+        }
+    }
+}
+
+/// Replaces a range of document text with `replacement` text.
+///
+/// `start` and `end` are character indices into the document. The range must
+/// not contain line breaks. The replacement text must not contain line breaks.
+/// An empty replacement is ignored by the formatter. Ranges that are not
+/// aligned to grapheme boundaries are ignored by the formatter.
+#[derive(Debug, Clone)]
+pub struct Conceal {
+    pub start: usize,
+    pub end: usize,
+    pub replacement: Tendril,
+}
+
+impl Conceal {
+    pub fn new(start: usize, end: usize, replacement: impl Into<Tendril>) -> Self {
+        Self {
+            start,
+            end,
+            replacement: replacement.into(),
         }
     }
 }
@@ -199,13 +224,18 @@ impl<A, M> Layer<'_, A, M> {
     }
 
     pub fn consume(&self, char_idx: usize, get_char_idx: impl Fn(&A) -> usize) -> Option<&A> {
-        let annot = self.annotations.get(self.current_index.get())?;
-        debug_assert!(get_char_idx(annot) >= char_idx);
-        if get_char_idx(annot) == char_idx {
-            self.current_index.set(self.current_index.get() + 1);
-            Some(annot)
-        } else {
-            None
+        loop {
+            let annot = self.annotations.get(self.current_index.get())?;
+            let annot_char_idx = get_char_idx(annot);
+            if annot_char_idx < char_idx {
+                // Skip annotations hidden by concealed text.
+                self.current_index.set(self.current_index.get() + 1);
+            } else if annot_char_idx == char_idx {
+                self.current_index.set(self.current_index.get() + 1);
+                return Some(annot);
+            } else {
+                return None;
+            }
         }
     }
 }
@@ -272,12 +302,51 @@ impl<T: ?Sized> Drop for RawBox<T> {
     }
 }
 
+#[derive(Debug)]
+struct ConcealLayer<'a> {
+    annotations: &'a [Conceal],
+    current_index: Cell<usize>,
+    /// Ranges starting inside one of these character ranges are not concealed.
+    /// Used to reveal lines with cursors.
+    skip_ranges: SmallVec<[Range<usize>; 2]>,
+    highlight: Option<Highlight>,
+}
+
+impl<'a> ConcealLayer<'a> {
+    fn reset_pos(&self, char_idx: usize) {
+        let index = self
+            .annotations
+            .partition_point(|conceal| conceal.start < char_idx);
+        self.current_index.set(index);
+    }
+
+    fn consume(&self, char_idx: usize) -> Option<&'a Conceal> {
+        loop {
+            let conceal = self.annotations.get(self.current_index.get())?;
+            if conceal.start < char_idx
+                || self
+                    .skip_ranges
+                    .iter()
+                    .any(|range| range.contains(&conceal.start))
+            {
+                self.current_index.set(self.current_index.get() + 1);
+            } else if conceal.start == char_idx {
+                self.current_index.set(self.current_index.get() + 1);
+                return Some(conceal);
+            } else {
+                return None;
+            }
+        }
+    }
+}
+
 /// Annotations that change that is displayed when the document is render.
 /// Also commonly called virtual text.
 #[derive(Default)]
 pub struct TextAnnotations<'a> {
     inline_annotations: Vec<Layer<'a, InlineAnnotation, Option<Highlight>>>,
     overlays: Vec<Layer<'a, Overlay, Option<Highlight>>>,
+    conceals: Vec<ConcealLayer<'a>>,
     line_annotations: Vec<(Cell<usize>, RawBox<dyn LineAnnotation + 'a>)>,
 }
 
@@ -286,6 +355,7 @@ impl Debug for TextAnnotations<'_> {
         f.debug_struct("TextAnnotations")
             .field("inline_annotations", &self.inline_annotations)
             .field("overlays", &self.overlays)
+            .field("conceals", &self.conceals)
             .finish_non_exhaustive()
     }
 }
@@ -295,6 +365,9 @@ impl<'a> TextAnnotations<'a> {
     pub fn reset_pos(&self, char_idx: usize) {
         reset_pos(&self.inline_annotations, char_idx, |annot| annot.char_idx);
         reset_pos(&self.overlays, char_idx, |annot| annot.char_idx);
+        for layer in &self.conceals {
+            layer.reset_pos(char_idx);
+        }
         for (next_anchor, layer) in &self.line_annotations {
             next_anchor.set(unsafe { layer.get().reset_pos(char_idx) });
         }
@@ -354,6 +427,30 @@ impl<'a> TextAnnotations<'a> {
         self
     }
 
+    /// Add conceal annotations that replace ranges of document text with
+    /// replacement text.
+    ///
+    /// Ranges that start inside one of `skip_ranges` are not concealed. This
+    /// is used to reveal concealed text on lines with cursors.
+    ///
+    /// The ranges **must be sorted** by `start` and must not overlap.
+    pub fn add_conceal(
+        &mut self,
+        layer: &'a [Conceal],
+        skip_ranges: impl IntoIterator<Item = Range<usize>>,
+        highlight: Option<Highlight>,
+    ) -> &mut Self {
+        if !layer.is_empty() {
+            self.conceals.push(ConcealLayer {
+                annotations: layer,
+                current_index: Cell::new(0),
+                skip_ranges: skip_ranges.into_iter().collect(),
+                highlight,
+            });
+        }
+        self
+    }
+
     /// Add new annotation lines.
     ///
     /// The line annotations **must be sorted** by their `char_idx`.
@@ -388,6 +485,15 @@ impl<'a> TextAnnotations<'a> {
             }
         }
         overlay
+    }
+
+    pub(crate) fn conceal_at(&self, char_idx: usize) -> Option<(&Conceal, Option<Highlight>)> {
+        for layer in &self.conceals {
+            if let Some(conceal) = layer.consume(char_idx) {
+                return Some((conceal, layer.highlight));
+            }
+        }
+        None
     }
 
     pub(crate) fn process_virtual_text_anchors(&self, grapheme: &FormattedGrapheme) {

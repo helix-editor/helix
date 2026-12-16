@@ -106,6 +106,8 @@ pub struct LanguageConfiguration {
     pub persistent_diagnostic_sources: Vec<String>,
     /// Overrides the `editor.rainbow-brackets` config key for the language.
     pub rainbow_brackets: Option<bool>,
+    /// Overrides the `editor.conceal` config key for the language.
+    pub conceal: Option<bool>,
 }
 
 impl LanguageConfiguration {

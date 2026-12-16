@@ -452,6 +452,7 @@ pub fn char_idx_at_visual_block_offset(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::text_annotations::Conceal;
     use crate::text_annotations::InlineAnnotation;
     use crate::Rope;
 
@@ -834,6 +835,29 @@ mod test {
                 TextAnnotations::default().add_inline_annotations(&annotations, None)
             ),
             (2, 1)
+        );
+    }
+
+    #[test]
+    fn test_char_idx_at_visual_offset_conceal() {
+        let text = Rope::from("hello world");
+        let slice = text.slice(..);
+        let text_fmt = TextFormat::default();
+        let conceals = [Conceal::new(0, 5, "X")];
+        let mut annotations = TextAnnotations::default();
+        annotations.add_conceal(&conceals, std::iter::once(0..0), None);
+
+        // Clicking on the concealed replacement maps to the start of the
+        // concealed range.
+        assert_eq!(
+            char_idx_at_visual_offset(slice, 0, 0, 0, &text_fmt, &annotations).0,
+            0
+        );
+        // Clicking after the replacement maps to the character after the
+        // concealed range.
+        assert_eq!(
+            char_idx_at_visual_offset(slice, 0, 0, 2, &text_fmt, &annotations).0,
+            6
         );
     }
 
