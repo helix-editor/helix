@@ -258,16 +258,22 @@ impl FromStr for Ini {
 fn is_glob_relative(source: &str) -> bool {
     // > If the glob contains a path separator (a `/` not inside square brackets), then the
     // > glob is relative to the directory level of the particular `.editorconfig` file itself.
-    let mut idx = 0;
-    while let Some(open) = source[idx..].find('[').map(|open| idx + open) {
-        if source[..open].contains('/') {
-            return true;
+    let mut chars = source.chars();
+    let mut in_class = false;
+    while let Some(c) = chars.next() {
+        match c {
+            // An escaped character is a literal, never a separator or
+            // the start/end of a character class.
+            '\\' => {
+                chars.next();
+            }
+            '[' if !in_class => in_class = true,
+            ']' if in_class => in_class = false,
+            '/' if !in_class => return true,
+            _ => {}
         }
-        idx = source[open..]
-            .find(']')
-            .map_or(source.len(), |close| idx + close);
     }
-    source[idx..].contains('/')
+    false
 }
 
 #[cfg(test)]
@@ -279,6 +285,12 @@ mod test {
         assert!(is_glob_relative("subdir/*.c"));
         assert!(!is_glob_relative("*.txt"));
         assert!(!is_glob_relative("[a/b].c"));
+        // Slashes inside any number of character classes are not path
+        // separators.
+        assert!(!is_glob_relative("[a/b][c/d].txt"));
+        // A slash outside the classes still makes the glob relative.
+        assert!(is_glob_relative("[a/b]/c.txt"));
+        assert!(is_glob_relative("[a/b]c/d.txt"));
     }
 
     fn editor_config(path: impl AsRef<Path>, source: &str) -> EditorConfig {
