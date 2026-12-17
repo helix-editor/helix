@@ -221,8 +221,10 @@ impl FromStr for Ini {
                 // doesn't match `globset`'s exactly. `globset` only allows '**' at the beginning
                 // or end of a glob or between two '/'s. (This replacement is not very fancy but
                 // should cover most practical cases.)
+                let is_relative = is_glob_relative(section);
+                let section = section.strip_prefix('/').unwrap_or(section);
                 let mut glob_str = section.replace("**.", "**/*.");
-                if !is_glob_relative(section) {
+                if !is_relative {
                     glob_str.insert_str(0, "**/");
                 }
                 let glob = GlobBuilder::new(&glob_str)
@@ -376,6 +378,44 @@ mod test {
             editor_config("main.rs", source),
             EditorConfig {
                 indent_style: None,
+                tab_width: NonZeroU8::new(4),
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn leading_slash_section_test() {
+        let source = r#"
+        [*]
+        indent_size = 4
+
+        [/subdir/*.c]
+        indent_size = 2
+
+        [/*.h]
+        indent_size = 8
+        "#;
+
+        // Leading slash subdirectory pattern matches `subdir/main.c` identically to `subdir/*.c`.
+        assert_eq!(
+            editor_config("subdir/main.c", source),
+            EditorConfig {
+                tab_width: NonZeroU8::new(2),
+                ..Default::default()
+            }
+        );
+        // Leading slash root pattern matches root-level `main.h` but not nested `subdir/main.h`.
+        assert_eq!(
+            editor_config("main.h", source),
+            EditorConfig {
+                tab_width: NonZeroU8::new(8),
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            editor_config("subdir/main.h", source),
+            EditorConfig {
                 tab_width: NonZeroU8::new(4),
                 ..Default::default()
             }
