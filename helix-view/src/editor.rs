@@ -772,6 +772,9 @@ pub enum StatusLineElement {
     /// Current version control information
     VersionControl,
 
+    /// Added, modified and deleted lines in the current file
+    DiffStats,
+
     /// Indicator for selected register
     Register,
 

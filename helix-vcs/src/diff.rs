@@ -1,5 +1,6 @@
 use std::iter::Peekable;
-use std::sync::Arc;
+use std::ops::Range;
+use std::sync::{Arc, OnceLock};
 
 use helix_core::Rope;
 use helix_event::RenderLockGuard;
@@ -33,6 +34,7 @@ struct DiffInner {
     diff_base: Rope,
     doc: Rope,
     hunks: Vec<Hunk>,
+    line_stats: OnceLock<(usize, usize, usize)>,
 }
 
 /// Representation of a diff that can be updated.
@@ -170,6 +172,37 @@ impl Diff<'_> {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Counts of added, modified and deleted lines, respectively.
+    pub fn line_stats(&self) -> (usize, usize, usize) {
+        fn count_lines(text: &Rope, range: &Range<u32>) -> usize {
+            // An empty rope or a final newline leaves a zero-byte line at EOF.
+            let last = text.len_lines() - 1;
+            if range.contains(&(last as u32)) && text.line_to_byte(last) == text.len_bytes() {
+                range.len() - 1
+            } else {
+                range.len()
+            }
+        }
+
+        let &(added, modified, deleted) = self.diff.line_stats.get_or_init(|| {
+            let (mut added, mut modified, mut deleted) = (0, 0, 0);
+            for hunk in &self.diff.hunks {
+                let before = count_lines(&self.diff.diff_base, &hunk.before);
+                let after = count_lines(&self.diff.doc, &hunk.after);
+                let replaced = before.min(after);
+                added += after - replaced;
+                modified += replaced;
+                deleted += before - replaced;
+            }
+            (added, modified, deleted)
+        });
+        if self.inverted {
+            (deleted, modified, added)
+        } else {
+            (added, modified, deleted)
+        }
     }
 
     /// Gives the index of the first hunk after the given line, if one exists.

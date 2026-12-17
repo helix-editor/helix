@@ -75,6 +75,7 @@ impl DiffWorker {
         diff.doc = doc;
         diff.hunks.clear();
         diff.hunks.extend(self.diff_alloc.hunks());
+        diff.line_stats.take();
         drop(diff);
         self.diff_finished_notify.notify_waiters();
     }
