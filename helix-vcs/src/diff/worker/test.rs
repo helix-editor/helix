@@ -1,19 +1,52 @@
+use std::sync::Arc;
+
 use helix_core::Rope;
+use parking_lot::RwLock;
 use tokio::task::JoinHandle;
 
-use crate::diff::{DiffHandle, Hunk};
+use crate::diff::{Diff, DiffHandle, DiffInner, Hunk};
 
 impl DiffHandle {
     fn new_test(diff_base: &str, doc: &str) -> (DiffHandle, JoinHandle<()>) {
         DiffHandle::new_with_handle(Rope::from_str(diff_base), Rope::from_str(doc))
     }
-    async fn into_diff(self, handle: JoinHandle<()>) -> Vec<Hunk> {
-        let diff = self.diff;
+
+    async fn finish(self, handle: JoinHandle<()>) -> Arc<RwLock<DiffInner>> {
         // dropping the channel terminates the task
         drop(self.channel);
         handle.await.unwrap();
-        let diff = diff.read();
-        Vec::clone(&diff.hunks)
+        self.diff
+    }
+
+    async fn into_diff(self, handle: JoinHandle<()>) -> Vec<Hunk> {
+        self.finish(handle).await.read().hunks.clone()
+    }
+}
+
+#[tokio::test]
+async fn line_stats() {
+    for (before, after, expected) in [
+        ("a\n", "a\n", (0, 0, 0)),
+        ("", "foo", (1, 0, 0)),
+        ("a", "a\n", (0, 1, 0)),
+        ("a\nb\n", "a\nx", (0, 1, 0)),
+        ("a\n", "a\n\n", (1, 0, 0)),
+        ("a\r\nb\r\n", "a\r\n", (0, 0, 1)),
+        ("a\nb\nc\nd\n", "x\ny\nz\nb\nw\n", (2, 2, 1)),
+    ] {
+        let (differ, handle) = DiffHandle::new_test(before, after);
+        // Prime the cache before the worker publishes its first diff.
+        differ.load().line_stats();
+        let result = differ.finish(handle).await;
+
+        let mut diff = Diff {
+            diff: result.read(),
+            inverted: false,
+        };
+        assert_eq!(diff.line_stats(), expected, "{before:?} -> {after:?}");
+        diff.inverted = true;
+        let (added, modified, deleted) = expected;
+        assert_eq!(diff.line_stats(), (deleted, modified, added));
     }
 }
 

@@ -155,6 +155,7 @@ where
         helix_view::editor::StatusLineElement::Separator => render_separator,
         helix_view::editor::StatusLineElement::Spacer => render_spacer,
         helix_view::editor::StatusLineElement::VersionControl => render_version_control,
+        helix_view::editor::StatusLineElement::DiffStats => render_diff_stats,
         helix_view::editor::StatusLineElement::Register => render_register,
         helix_view::editor::StatusLineElement::CurrentWorkingDirectory => render_cwd,
         helix_view::editor::StatusLineElement::CodeActionHint => render_code_action_hint,
@@ -544,6 +545,26 @@ where
         .to_string();
 
     write(context, head.into());
+}
+
+fn render_diff_stats<'a, F>(context: &mut RenderContext<'a>, write: F)
+where
+    F: Fn(&mut RenderContext<'a>, Span<'a>) + Copy,
+{
+    let Some(handle) = context.doc.diff_handle() else {
+        return;
+    };
+    let (added, modified, deleted) = handle.load().line_stats();
+    for (count, symbol, scope) in [
+        (added, '+', "diff.plus"),
+        (modified, '~', "diff.delta"),
+        (deleted, '-', "diff.minus"),
+    ] {
+        if count > 0 {
+            let style = context.editor.theme.get(scope);
+            write(context, Span::styled(format!("{symbol}{count} "), style));
+        }
+    }
 }
 
 fn render_register<'a, F>(context: &mut RenderContext<'a>, write: F)

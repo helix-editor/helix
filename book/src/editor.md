@@ -158,6 +158,7 @@ The following statusline elements can be configured:
 | `separator` | The string defined in `editor.statusline.separator` (defaults to `"│"`) |
 | `spacer` | Inserts a space between elements (multiple/contiguous spacers may be specified) |
 | `version-control` | The current branch name or detached commit hash of the opened workspace |
+| `diff-stats` | Added, modified and deleted lines in the current buffer relative to `HEAD` (e.g. `+3 ~2 -1`). Replacements count as modifications, with any extra lines counted as additions or deletions. Zero counts are hidden. |
 | `register` | The current selected register |
 | `code-action-hint` | Indicator for when code actions are available |
 
