@@ -1167,9 +1167,16 @@ impl EditorView {
     }
 
     pub fn handle_idle_timeout(&mut self, cx: &mut commands::Context) -> EventResult {
+        let conceal_updated = cx.editor.update_conceal_ranges();
         commands::compute_inlay_hints_for_all_views(cx.editor, cx.jobs);
 
-        EventResult::Ignored(None)
+        // If conceal ranges changed, consuming the event makes the compositor
+        // return true so the application renders the new ranges immediately.
+        if conceal_updated {
+            EventResult::Consumed(None)
+        } else {
+            EventResult::Ignored(None)
+        }
     }
 }
 

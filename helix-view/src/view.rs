@@ -462,6 +462,20 @@ impl View {
             text_annotations.add_overlay(labels, style);
         }
 
+        if doc.conceal_enabled() {
+            let text = doc.text().slice(..);
+            let skip_ranges = doc.selection(self.id).iter().map(|range| {
+                let cursor = range.cursor(text);
+                let cursor_line = text.char_to_line(cursor.min(text.len_chars()));
+                let line_start = text.line_to_char(cursor_line);
+                let line_end = line_start + text.line(cursor_line).len_chars();
+                line_start..line_end
+            });
+            // `find_highlight` falls back to parent scopes such as `ui.virtual`.
+            let style = theme.and_then(|t| t.find_highlight("ui.virtual.conceal"));
+            text_annotations.add_conceal(doc.conceal_ranges(), skip_ranges, style);
+        }
+
         if let Some(DocumentInlayHints {
             id: _,
             type_inlay_hints,

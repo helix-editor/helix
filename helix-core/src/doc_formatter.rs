@@ -23,7 +23,7 @@ use helix_stdx::rope::{RopeGraphemes, RopeSliceExt};
 
 use crate::graphemes::{Grapheme, GraphemeStr};
 use crate::syntax::Highlight;
-use crate::text_annotations::TextAnnotations;
+use crate::text_annotations::{Conceal, TextAnnotations};
 use crate::{Position, RopeSlice};
 
 #[derive(Debug, Clone, Copy)]
@@ -37,10 +37,19 @@ pub enum GraphemeSource {
     VirtualText {
         highlight: Option<Highlight>,
     },
+    /// Replacement text for concealed document text. `codepoints` counts the
+    /// concealed document characters so that positions stay correct. An empty
+    /// replacement hides the text and has zero visual width.
+    Concealed {
+        codepoints: u32,
+        highlight: Option<Highlight>,
+    },
 }
 
 impl GraphemeSource {
-    /// Returns whether this grapheme is virtual inline text
+    /// Returns whether this grapheme is virtual text inserted between document
+    /// characters. Conceal replacements represent document characters, so they
+    /// are not virtual.
     pub fn is_virtual(self) -> bool {
         matches!(self, GraphemeSource::VirtualText { .. })
     }
@@ -52,7 +61,8 @@ impl GraphemeSource {
 
     pub fn doc_chars(self) -> usize {
         match self {
-            GraphemeSource::Document { codepoints } => codepoints as usize,
+            GraphemeSource::Document { codepoints }
+            | GraphemeSource::Concealed { codepoints, .. } => codepoints as usize,
             GraphemeSource::VirtualText { .. } => 0,
         }
     }
@@ -184,6 +194,7 @@ pub struct DocumentFormatter<'t> {
     exhausted: bool,
 
     inline_annotation_graphemes: Option<(Graphemes<'t>, Option<Highlight>)>,
+    conceal_graphemes: Option<(Graphemes<'t>, Option<Highlight>)>,
 
     // softwrap specific
     /// The indentation of the current line
@@ -229,6 +240,7 @@ impl<'t> DocumentFormatter<'t> {
             word_i: 0,
             line_pos: block_line_idx,
             inline_annotation_graphemes: None,
+            conceal_graphemes: None,
         }
     }
 
@@ -258,10 +270,89 @@ impl<'t> DocumentFormatter<'t> {
         }
     }
 
+    /// Returns true if `conceal.end` falls on a grapheme boundary after
+    /// `char_pos`. Stale ranges (for example after an edit, before conceal is
+    /// recomputed) may not align with grapheme boundaries.
+    fn conceal_end_at_grapheme_boundary(&self, char_pos: usize, conceal: &Conceal) -> bool {
+        let mut pos = char_pos;
+        let mut probe = self.graphemes.clone();
+        while pos < conceal.end {
+            let Some(grapheme) = probe.next() else {
+                return false;
+            };
+            // Stale ranges after an edit may span lines even though query
+            // ranges do not. Never conceal line breaks.
+            if grapheme
+                .chunks()
+                .any(|chunk| chunk.contains('\n') || chunk.contains('\r'))
+            {
+                return false;
+            }
+            pos += grapheme.len_chars();
+        }
+        pos == conceal.end
+    }
+
     fn advance_grapheme(&mut self, col: usize, char_pos: usize) -> Option<GraphemeWithSource<'t>> {
+        if self.conceal_graphemes.is_some() {
+            let next = self
+                .conceal_graphemes
+                .as_mut()
+                .and_then(|(graphemes, highlight)| {
+                    graphemes.next().map(|grapheme| (grapheme, *highlight))
+                });
+            if let Some((grapheme, highlight)) = next {
+                return Some(GraphemeWithSource::new(
+                    grapheme.into(),
+                    col,
+                    self.text_fmt.tab_width,
+                    GraphemeSource::Concealed {
+                        codepoints: 0,
+                        highlight,
+                    },
+                ));
+            }
+            self.conceal_graphemes = None;
+        }
+
         let (grapheme, source) =
             if let Some((grapheme, highlight)) = self.next_inline_annotation_grapheme(char_pos) {
                 (grapheme.into(), GraphemeSource::VirtualText { highlight })
+            } else if let Some((conceal, highlight)) = self
+                .annotations
+                .conceal_at(char_pos)
+                .filter(|(conceal, _)| self.conceal_end_at_grapheme_boundary(char_pos, conceal))
+            {
+                let mut skipped_chars = 0;
+                while char_pos + skipped_chars < conceal.end {
+                    let grapheme = self
+                        .graphemes
+                        .next()
+                        .expect("conceal range extends past the end of the document");
+                    skipped_chars += grapheme.len_chars();
+                }
+                debug_assert_eq!(
+                    char_pos + skipped_chars,
+                    conceal.end,
+                    "conceal range must align to grapheme boundaries"
+                );
+                let mut replacement_graphemes =
+                    UnicodeSegmentation::graphemes(&*conceal.replacement, true);
+                let grapheme = if let Some(first) = replacement_graphemes.next() {
+                    self.conceal_graphemes = Some((replacement_graphemes, highlight));
+                    first.into()
+                } else {
+                    // An empty replacement hides the text. Emit a zero-width
+                    // conceal marker so document positions stay correct.
+                    "".into()
+                };
+                (
+                    grapheme,
+                    GraphemeSource::Concealed {
+                        codepoints: skipped_chars as u32,
+                        highlight,
+                    },
+                )
             } else if let Some(grapheme) = self.graphemes.next() {
                 let codepoints = grapheme.len_chars() as u32;
 

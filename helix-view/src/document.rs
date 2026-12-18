@@ -11,7 +11,7 @@ use helix_core::doc_formatter::TextFormat;
 use helix_core::encoding::Encoding;
 use helix_core::snippets::{ActiveSnippet, SnippetRenderCtx};
 use helix_core::syntax::config::LanguageServerFeature;
-use helix_core::text_annotations::{InlineAnnotation, Overlay};
+use helix_core::text_annotations::{Conceal, InlineAnnotation, Overlay};
 use helix_event::TaskController;
 use helix_lsp::util::lsp_pos_to_pos;
 use helix_stdx::faccess::{copy_metadata, readonly};
@@ -151,6 +151,10 @@ pub struct Document {
     pub(crate) inlay_hints: HashMap<ViewId, DocumentInlayHints>,
     /// Jump label overlays for each view.
     pub(crate) jump_labels: HashMap<ViewId, Vec<Overlay>>,
+    /// Concealed ranges computed from the language's `conceal.scm` query.
+    pub(crate) conceal_ranges: Vec<Conceal>,
+    /// Document version at which `conceal_ranges` was computed.
+    conceal_version: i32,
     /// LSP document highlights for each view, stored as char ranges.
     pub(crate) document_highlights: HashMap<ViewId, DocumentHighlights>,
     /// LSP code action hints for each view.
@@ -794,6 +798,8 @@ impl Document {
             focused_at: std::time::Instant::now(),
             readonly: false,
             jump_labels: HashMap::new(),
+            conceal_ranges: Vec::new(),
+            conceal_version: -1,
             document_highlights: HashMap::new(),
             code_action_hints: HashSet::new(),
             color_swatches: None,
@@ -1437,6 +1443,8 @@ impl Document {
         loader: &syntax::Loader,
     ) {
         self.language = language_config;
+        self.conceal_ranges.clear();
+        self.conceal_version = -1;
         self.syntax = self.language.as_ref().and_then(|config| {
             Syntax::new(self.text.slice(..), config.language(), loader)
                 .map_err(|err| {
@@ -1642,6 +1650,24 @@ impl Document {
                 diagnostic.severity,
                 diagnostic.provider.clone(),
             )
+        });
+
+        // Map conceal ranges over changes too. They are recomputed on the next
+        // idle timeout to smooth over edits until then.
+        for conceal in &mut self.conceal_ranges {
+            changes.update_positions(
+                [
+                    (&mut conceal.start, Assoc::After),
+                    (&mut conceal.end, Assoc::After),
+                ]
+                .into_iter(),
+            );
+        }
+        let text = self.text.slice(..);
+        self.conceal_ranges.retain(|conceal| {
+            conceal.start < conceal.end
+                && text.char_to_line(conceal.start) == text.char_to_line(conceal.end - 1)
+                && !matches!(text.char(conceal.end - 1), '\n' | '\r')
         });
 
         // Update the inlay hint annotations' positions, helping ensure they are displayed in the proper place
@@ -2514,6 +2540,29 @@ impl Document {
         self.jump_labels.remove(&view_id);
     }
 
+    /// Returns the concealed ranges computed for this document.
+    pub fn conceal_ranges(&self) -> &[Conceal] {
+        &self.conceal_ranges
+    }
+
+    /// Sets the concealed ranges and marks them up to date with the current text.
+    pub fn set_conceal_ranges(&mut self, ranges: Vec<Conceal>) {
+        self.conceal_ranges = ranges;
+        self.conceal_version = self.version;
+    }
+
+    /// Returns true if the concealed ranges were not computed for the current text.
+    pub fn conceal_outdated(&self) -> bool {
+        self.conceal_version != self.version
+    }
+
+    /// Returns true if conceal is enabled by the config or the language config.
+    pub fn conceal_enabled(&self) -> bool {
+        self.language_config()
+            .and_then(|config| config.conceal)
+            .unwrap_or_else(|| self.config.load().conceal)
+    }
+
     pub fn set_document_highlights(
         &mut self,
         view_id: ViewId,
@@ -2783,6 +2832,58 @@ mod test {
                 }
             ]
         );
+    }
+
+    #[test]
+    fn conceal_ranges_map_over_edits() {
+        let text = Rope::from("hello world");
+        let mut doc = Document::from(
+            text,
+            None,
+            Arc::new(ArcSwap::new(Arc::new(Config::default()))),
+            Arc::new(ArcSwap::from_pointee(syntax::Loader::default())),
+        );
+        let view = ViewId::default();
+        doc.set_selection(view, Selection::single(0, 0));
+        doc.set_conceal_ranges(vec![Conceal::new(0, 5, "X"), Conceal::new(6, 11, "Y")]);
+        assert!(!doc.conceal_outdated());
+        let ranges = |doc: &Document| -> Vec<(usize, usize)> {
+            doc.conceal_ranges()
+                .iter()
+                .map(|conceal| (conceal.start, conceal.end))
+                .collect()
+        };
+
+        // Insert before both ranges.
+        let transaction =
+            Transaction::change(doc.text(), vec![(0, 0, Some(">".into()))].into_iter());
+        doc.apply(&transaction, view);
+        assert_eq!(doc.text(), ">hello world");
+        assert_eq!(ranges(&doc), vec![(1, 6), (7, 12)]);
+        assert!(doc.conceal_outdated());
+
+        // Delete across the first range: it is dropped and the second shifts.
+        let transaction = Transaction::change(doc.text(), vec![(1, 6, None)].into_iter());
+        doc.apply(&transaction, view);
+        assert_eq!(doc.text(), "> world");
+        assert_eq!(ranges(&doc), vec![(2, 7)]);
+
+        // Inserting a line break inside a range drops it until conceal is
+        // recomputed on the idle timeout.
+        let transaction =
+            Transaction::change(doc.text(), vec![(3, 3, Some("\n".into()))].into_iter());
+        doc.apply(&transaction, view);
+        assert_eq!(doc.text(), "> w\norld");
+        assert!(ranges(&doc).is_empty());
+
+        // Recomputing marks the ranges current; edits make them outdated again.
+        doc.set_conceal_ranges(vec![Conceal::new(0, 1, "A")]);
+        assert!(!doc.conceal_outdated());
+        let transaction =
+            Transaction::change(doc.text(), vec![(0, 1, Some("Z".into()))].into_iter());
+        doc.apply(&transaction, view);
+        assert_eq!(ranges(&doc), vec![(0, 1)]);
+        assert!(doc.conceal_outdated());
     }
 
     #[test]

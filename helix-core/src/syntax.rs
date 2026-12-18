@@ -28,7 +28,7 @@ use tree_house::{
     Error, InjectionLanguageMarker, LanguageConfig as SyntaxConfig, Layer,
 };
 
-use crate::{indent::IndentQuery, tree_sitter, ChangeSet, Language};
+use crate::{indent::IndentQuery, text_annotations::Conceal, tree_sitter, ChangeSet, Language};
 
 pub use tree_house::{
     highlighter::{Highlight, HighlightEvent},
@@ -44,6 +44,7 @@ pub struct LanguageData {
     textobject_query: OnceLock<Option<TextObjectQuery>>,
     tag_query: OnceLock<Option<TagQuery>>,
     rainbow_query: OnceLock<Option<RainbowQuery>>,
+    conceal_query: OnceLock<Option<ConcealQuery>>,
 }
 
 impl LanguageData {
@@ -55,6 +56,7 @@ impl LanguageData {
             textobject_query: OnceLock::new(),
             tag_query: OnceLock::new(),
             rainbow_query: OnceLock::new(),
+            conceal_query: OnceLock::new(),
         }
     }
 
@@ -222,6 +224,36 @@ impl LanguageData {
             .get_or_init(|| {
                 let grammar = self.syntax_config(loader)?.grammar;
                 Self::compile_rainbow_query(grammar, &self.config)
+                    .map_err(|err| {
+                        log::error!("{err}");
+                    })
+                    .ok()
+                    .flatten()
+            })
+            .as_ref()
+    }
+
+    /// Compiles the conceal.scm query for a language.
+    /// This function should only be used by this module or the xtask crate.
+    pub fn compile_conceal_query(
+        grammar: Grammar,
+        config: &LanguageConfiguration,
+    ) -> Result<Option<ConcealQuery>> {
+        let name = &config.language_id;
+        let text = read_query(name, "conceal.scm");
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let query = ConcealQuery::new(grammar, &text)
+            .with_context(|| format!("Failed to compile conceal.scm query for '{name}'"))?;
+        Ok(Some(query))
+    }
+
+    fn conceal_query(&self, loader: &Loader) -> Option<&ConcealQuery> {
+        self.conceal_query
+            .get_or_init(|| {
+                let grammar = self.syntax_config(loader)?.grammar;
+                Self::compile_conceal_query(grammar, &self.config)
                     .map_err(|err| {
                         log::error!("{err}");
                     })
@@ -422,6 +454,10 @@ impl Loader {
 
     fn rainbow_query(&self, lang: Language) -> Option<&RainbowQuery> {
         self.language(lang).rainbow_query(self)
+    }
+
+    fn conceal_query(&self, lang: Language) -> Option<&ConcealQuery> {
+        self.language(lang).conceal_query(self)
     }
 
     pub fn language_server_configs(&self) -> &HashMap<String, LanguageServerConfiguration> {
@@ -725,6 +761,64 @@ impl Syntax {
         }
 
         OverlayHighlights::Heterogenous { highlights }
+    }
+
+    fn collect_conceal_ranges<'a>(
+        &'a self,
+        source: RopeSlice<'a>,
+        get_query: impl Fn(Language) -> Option<&'a ConcealQuery>,
+    ) -> Vec<Conceal> {
+        let mut ranges = Vec::new();
+        let mut query_iter =
+            self.query_iter::<_, (), _>(source, |lang| get_query(lang).map(|q| &q.query), ..);
+        while let Some(event) = query_iter.next() {
+            let QueryIterEvent::Match(mat) = event else {
+                continue;
+            };
+            let Some(conceal_query) = get_query(query_iter.current_language()) else {
+                continue;
+            };
+            if Some(mat.capture) != conceal_query.conceal_capture {
+                continue;
+            }
+            let Some(replacement) = conceal_query.replacements.get(&mat.pattern) else {
+                continue;
+            };
+            let byte_range = mat.node.byte_range();
+            let start = source.byte_to_char(source.floor_char_boundary(byte_range.start as usize));
+            let end = source.byte_to_char(source.ceil_char_boundary(byte_range.end as usize));
+            if start >= end {
+                continue;
+            }
+            let text = source.slice(start..end);
+            if text
+                .chunks()
+                .any(|chunk| chunk.contains('\n') || chunk.contains('\r'))
+            {
+                // Conceal ranges must not include line breaks. Multi-line
+                // nodes are skipped.
+                continue;
+            }
+            let replacement: &str = replacement;
+            ranges.push(Conceal::new(start, end, replacement));
+        }
+        // Keep only non-overlapping ranges so the formatter sees sorted,
+        // disjoint ranges.
+        ranges.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| b.end.cmp(&a.end)));
+        let mut disjoint: Vec<Conceal> = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            if disjoint.last().is_some_and(|last| last.end > range.start) {
+                continue;
+            }
+            disjoint.push(range);
+        }
+        disjoint
+    }
+
+    /// Returns the ranges to conceal for the whole document, using the
+    /// language's `conceal.scm` queries.
+    pub fn conceal_ranges<'a>(&'a self, source: RopeSlice<'a>, loader: &'a Loader) -> Vec<Conceal> {
+        self.collect_conceal_ranges(source, |lang| loader.conceal_query(lang))
     }
 }
 
@@ -1223,6 +1317,38 @@ impl RainbowQuery {
     }
 }
 
+#[derive(Debug)]
+pub struct ConcealQuery {
+    query: Query,
+    conceal_capture: Option<Capture>,
+    replacements: HashMap<Pattern, Box<str>>,
+}
+
+impl ConcealQuery {
+    fn new(grammar: Grammar, source: &str) -> Result<Self, tree_sitter::query::ParseError> {
+        let mut replacements = HashMap::new();
+        let query = Query::new(grammar, source, |pattern, predicate| match predicate {
+            UserPredicate::SetProperty {
+                key: "conceal",
+                val: Some(text),
+            } => {
+                if text.contains('\n') || text.contains('\r') {
+                    return Err("property 'conceal' must not contain line breaks".into());
+                }
+                replacements.insert(pattern, text.into());
+                Ok(())
+            }
+            _ => Err(InvalidPredicateError::unknown(predicate)),
+        })?;
+        let conceal_capture = query.get_capture("conceal");
+        Ok(Self {
+            query,
+            conceal_capture,
+            replacements,
+        })
+    }
+}
+
 #[cfg(test)]
 mod test {
     use std::sync::LazyLock;
@@ -1231,6 +1357,93 @@ mod test {
     use crate::{Rope, Transaction};
 
     static LOADER: LazyLock<Loader> = LazyLock::new(crate::config::default_lang_loader);
+
+    #[test]
+    fn test_conceal_query() {
+        let language = LOADER.language_for_name("rust").unwrap();
+        let grammar = LOADER.get_config(language).unwrap().grammar;
+        let query = ConcealQuery::new(
+            grammar,
+            r#"((identifier) @conceal (#eq? @conceal "foo") (#set! conceal "FOO"))"#,
+        )
+        .unwrap();
+        assert!(query.conceal_capture.is_some());
+
+        let source = Rope::from_str("fn main() { foo(); bar(); }");
+        let syntax = Syntax::new(source.slice(..), language, &LOADER).unwrap();
+        let ranges = syntax.collect_conceal_ranges(source.slice(..), |_| Some(&query));
+        assert_eq!(ranges.len(), 1);
+        assert_eq!((ranges[0].start, ranges[0].end), (12, 15));
+        assert_eq!(&*ranges[0].replacement, "FOO");
+
+        // Overlapping captures are reduced to the first range in document
+        // order (the longer range if they start at the same position).
+        let overlapping_query = ConcealQuery::new(
+            grammar,
+            r#"
+            ((identifier) @conceal (#set! conceal "ID"))
+            ((call_expression) @conceal (#set! conceal "CALL"))
+            "#,
+        )
+        .unwrap();
+        let ranges = syntax.collect_conceal_ranges(source.slice(..), |_| Some(&overlapping_query));
+        assert_eq!(ranges.len(), 3);
+        assert_eq!((ranges[0].start, ranges[0].end), (3, 7));
+        assert_eq!(&*ranges[0].replacement, "ID");
+        assert_eq!((ranges[1].start, ranges[1].end), (12, 17));
+        assert_eq!(&*ranges[1].replacement, "CALL");
+        assert_eq!((ranges[2].start, ranges[2].end), (19, 24));
+        assert_eq!(&*ranges[2].replacement, "CALL");
+
+        // Built-in query predicates can be combined with the conceal property.
+        let filtered_query = ConcealQuery::new(
+            grammar,
+            r#"((identifier) @conceal (#match? @conceal "^f") (#set! conceal "F"))"#,
+        )
+        .unwrap();
+        let ranges = syntax.collect_conceal_ranges(source.slice(..), |_| Some(&filtered_query));
+        assert_eq!(ranges.len(), 1);
+        assert_eq!((ranges[0].start, ranges[0].end), (12, 15));
+        assert_eq!(&*ranges[0].replacement, "F");
+
+        // Captures without a conceal property are ignored.
+        let no_property_query = ConcealQuery::new(grammar, r#"((identifier) @conceal)"#).unwrap();
+        assert!(syntax
+            .collect_conceal_ranges(source.slice(..), |_| Some(&no_property_query))
+            .is_empty());
+
+        // Nodes spanning multiple lines are skipped.
+        let multiline_source = Rope::from_str("fn main() {\n    foo();\n}");
+        let multiline_syntax = Syntax::new(multiline_source.slice(..), language, &LOADER).unwrap();
+        let multiline_query =
+            ConcealQuery::new(grammar, r#"((block) @conceal (#set! conceal "BLOCK"))"#).unwrap();
+        assert!(multiline_syntax
+            .collect_conceal_ranges(multiline_source.slice(..), |_| Some(&multiline_query))
+            .is_empty());
+
+        // An empty replacement hides the text.
+        let hidden_query = ConcealQuery::new(
+            grammar,
+            r#"((identifier) @conceal (#eq? @conceal "foo") (#set! conceal ""))"#,
+        )
+        .unwrap();
+        let ranges = syntax.collect_conceal_ranges(source.slice(..), |_| Some(&hidden_query));
+        assert_eq!(ranges.len(), 1);
+        assert_eq!((ranges[0].start, ranges[0].end), (12, 15));
+        assert!(ranges[0].replacement.is_empty());
+
+        // The replacement text must not span lines.
+        assert!(
+            ConcealQuery::new(grammar, r#"((identifier) @conceal (#set! conceal "a\nb"))"#)
+                .is_err()
+        );
+        assert!(
+            ConcealQuery::new(grammar, r#"((identifier) @conceal (#set! conceal "a\rb"))"#)
+                .is_err()
+        );
+        // The conceal property requires a value.
+        assert!(ConcealQuery::new(grammar, r#"((identifier) @conceal (#set! conceal))"#).is_err());
+    }
 
     #[test]
     fn test_textobject_queries() {

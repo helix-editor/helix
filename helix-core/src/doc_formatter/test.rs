@@ -1,5 +1,5 @@
 use crate::doc_formatter::{DocumentFormatter, TextFormat};
-use crate::text_annotations::{InlineAnnotation, Overlay, TextAnnotations};
+use crate::text_annotations::{Conceal, InlineAnnotation, Overlay, TextAnnotations};
 
 impl TextFormat {
     fn new_test(softwrap: bool) -> Self {
@@ -159,6 +159,231 @@ fn overlay() {
             ]
         ),
         "fo   f  o foo \n.foo Xoo foo foo \n.foo foo foo  "
+    );
+}
+
+fn conceal_text(
+    text: &str,
+    softwrap: bool,
+    conceals: &[Conceal],
+    skip_ranges: impl IntoIterator<Item = std::ops::Range<usize>>,
+) -> String {
+    DocumentFormatter::new_at_prev_checkpoint(
+        text.into(),
+        &TextFormat::new_test(softwrap),
+        TextAnnotations::default().add_conceal(conceals, skip_ranges, None),
+        0,
+    )
+    .collect_to_str()
+}
+
+#[test]
+fn conceal() {
+    assert_eq!(
+        conceal_text(
+            "hello world",
+            false,
+            &[Conceal::new(0, 5, "X")],
+            std::iter::once(0..0)
+        ),
+        "X world "
+    );
+    assert_eq!(
+        conceal_text(
+            "hello world",
+            false,
+            &[Conceal::new(0, 5, "hi")],
+            std::iter::once(0..0)
+        ),
+        "hi world "
+    );
+    // Multi-grapheme replacements keep the document character count.
+    assert_eq!(
+        conceal_text(
+            "hello world",
+            false,
+            &[Conceal::new(0, 5, "abc")],
+            std::iter::once(0..0)
+        ),
+        "abc world "
+    );
+    // Ranges covering a full multi-char grapheme are concealed as one unit.
+    assert_eq!(
+        conceal_text(
+            "e\u{301}x",
+            false,
+            &[Conceal::new(0, 2, "E")],
+            std::iter::once(0..0)
+        ),
+        "Ex "
+    );
+    // Conceal ranges that include a line break are ignored. Query ranges never
+    // include line breaks, but a stale range can after an edit.
+    assert_eq!(
+        conceal_text(
+            "foo\nbar",
+            false,
+            &[Conceal::new(0, 7, "X")],
+            std::iter::once(0..0)
+        ),
+        "foo \nbar "
+    );
+    // An empty replacement hides the range and takes no visual columns.
+    assert_eq!(
+        conceal_text(
+            "hello world",
+            false,
+            &[Conceal::new(0, 5, "")],
+            std::iter::once(0..0)
+        ),
+        " world "
+    );
+    assert_eq!(
+        conceal_text(
+            "foo bar baz",
+            true,
+            &[Conceal::new(4, 7, "")],
+            std::iter::once(0..0)
+        ),
+        "foo  baz "
+    );
+    // Empty conceal over a full multi-char grapheme hides it.
+    assert_eq!(
+        conceal_text(
+            "e\u{301}x",
+            false,
+            &[Conceal::new(0, 2, "")],
+            std::iter::once(0..0)
+        ),
+        "x "
+    );
+    // Ranges that start in a skip range are shown instead of concealed.
+    assert_eq!(
+        conceal_text(
+            "hello world",
+            false,
+            &[Conceal::new(0, 5, "X")],
+            std::iter::once(0..6)
+        ),
+        "hello world "
+    );
+    // A range that starts after the skip range is still concealed.
+    assert_eq!(
+        conceal_text(
+            "hello world",
+            false,
+            &[Conceal::new(0, 5, "X"), Conceal::new(6, 11, "Y")],
+            std::iter::once(0..6),
+        ),
+        "hello Y "
+    );
+    // Multiple skip ranges reveal only the selected lines.
+    assert_eq!(
+        conceal_text(
+            "hello world",
+            false,
+            &[Conceal::new(0, 5, "X"), Conceal::new(6, 11, "Y")],
+            [0..1, 6..7],
+        ),
+        "hello world "
+    );
+    // Softwrap uses the same grapheme stream.
+    assert_eq!(
+        conceal_text(
+            "foo bar baz",
+            true,
+            &[Conceal::new(4, 7, "B")],
+            std::iter::once(0..0)
+        ),
+        "foo B baz "
+    );
+    assert_eq!(
+        conceal_text(
+            "foo bar baz",
+            true,
+            &[Conceal::new(4, 7, "BC")],
+            std::iter::once(0..0)
+        ),
+        "foo BC baz "
+    );
+    // Concealed characters still count for later annotation positions.
+    let annotations = [InlineAnnotation::new(6, "!")];
+    let conceals = [Conceal::new(0, 5, "X")];
+    let formatted = DocumentFormatter::new_at_prev_checkpoint(
+        "hello world".into(),
+        &TextFormat::new_test(false),
+        TextAnnotations::default()
+            .add_inline_annotations(&annotations, None)
+            .add_conceal(&conceals, std::iter::once(0..0), None),
+        0,
+    )
+    .collect_to_str();
+    assert_eq!(formatted, "X !world ");
+    // Inline annotations inside concealed text are skipped.
+    let annotations = [InlineAnnotation::new(2, "!")];
+    let formatted = DocumentFormatter::new_at_prev_checkpoint(
+        "hello world".into(),
+        &TextFormat::new_test(false),
+        TextAnnotations::default()
+            .add_inline_annotations(&annotations, None)
+            .add_conceal(&conceals, std::iter::once(0..0), None),
+        0,
+    )
+    .collect_to_str();
+    assert_eq!(formatted, "X world ");
+    // Inline annotations after a hidden range move left with the text.
+    let empty_conceals = [Conceal::new(0, 5, "")];
+    let annotations = [InlineAnnotation::new(6, "!")];
+    let formatted = DocumentFormatter::new_at_prev_checkpoint(
+        "hello world".into(),
+        &TextFormat::new_test(false),
+        TextAnnotations::default()
+            .add_inline_annotations(&annotations, None)
+            .add_conceal(&empty_conceals, std::iter::once(0..0), None),
+        0,
+    )
+    .collect_to_str();
+    assert_eq!(formatted, " !world ");
+}
+
+#[test]
+fn conceal_resets_at_checkpoint() {
+    let text: crate::Rope = "abc\ndef".into();
+    let conceals = [Conceal::new(0, 3, "A"), Conceal::new(4, 7, "B")];
+    let mut annotations = TextAnnotations::default();
+    annotations.add_conceal(&conceals, std::iter::once(0..0), None);
+    let formatted = DocumentFormatter::new_at_prev_checkpoint(
+        text.slice(..),
+        &TextFormat::new_test(false),
+        &annotations,
+        4,
+    )
+    .collect_to_str();
+    assert_eq!(formatted, "B ");
+}
+
+#[test]
+fn conceal_ignores_misaligned_ranges() {
+    // "e\u{301}" is one grapheme made of two characters. A stale range ending
+    // inside the grapheme must be ignored instead of panicking.
+    assert_eq!(
+        conceal_text(
+            "e\u{301}x",
+            false,
+            &[Conceal::new(0, 1, "X")],
+            std::iter::once(0..0)
+        ),
+        "e\u{301}x "
+    );
+    // A stale range extending past the end of the document is ignored.
+    assert_eq!(
+        conceal_text(
+            "abc",
+            false,
+            &[Conceal::new(1, 10, "X")],
+            std::iter::once(0..0)
+        ),
+        "abc "
     );
 }
 

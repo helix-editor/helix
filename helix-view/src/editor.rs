@@ -430,6 +430,8 @@ pub struct Config {
     pub editor_config: bool,
     /// Whether to render rainbow colors for matching brackets. Defaults to `false`.
     pub rainbow_brackets: bool,
+    /// Whether to conceal text as marked by the language's `conceal.scm` query. Defaults to `false`.
+    pub conceal: bool,
     /// Whether to enable Kitty Keyboard Protocol
     pub kitty_keyboard_protocol: KittyKeyboardProtocolConfig,
     pub buffer_picker: BufferPickerConfig,
@@ -1213,6 +1215,7 @@ impl Default for Config {
             clipboard_provider: ClipboardProvider::default(),
             editor_config: true,
             rainbow_brackets: false,
+            conceal: false,
             kitty_keyboard_protocol: Default::default(),
             buffer_picker: BufferPickerConfig::default(),
             workspace_trust: WorkspaceTrustConfig::default(),
@@ -1775,6 +1778,30 @@ impl Editor {
         doc.set_path(Some(path));
         doc.detect_editor_config();
         self.refresh_doc_language(doc_id)
+    }
+
+    /// Recomputes conceal ranges for visible documents whose text changed.
+    ///
+    /// This runs on the idle timeout so tree-sitter is not queried on every
+    /// keypress. Returns true if any document was updated and needs a redraw.
+    pub fn update_conceal_ranges(&mut self) -> bool {
+        let loader = self.syn_loader.load();
+        let mut updated = false;
+        for (view, _) in self.tree.views() {
+            let Some(doc) = self.documents.get_mut(&view.doc) else {
+                continue;
+            };
+            if !doc.conceal_enabled() || !doc.conceal_outdated() {
+                continue;
+            }
+            let ranges = doc
+                .syntax()
+                .map(|syntax| syntax.conceal_ranges(doc.text().slice(..), &loader))
+                .unwrap_or_default();
+            doc.set_conceal_ranges(ranges);
+            updated = true;
+        }
+        updated
     }
 
     pub fn refresh_doc_language(&mut self, doc_id: DocumentId) {
