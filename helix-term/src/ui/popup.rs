@@ -226,7 +226,16 @@ impl<T: Component> Popup<T> {
             ..
         }: &MouseEvent,
     ) -> EventResult {
-        if self.auto_close && matches!(kind, MouseEventKind::Down(_)) {
+        let mouse_is_within_popup = x >= self.area.left()
+            && x < self.area.right()
+            && y >= self.area.top()
+            && y < self.area.bottom();
+
+        if self.auto_close
+            && (matches!(kind, MouseEventKind::Down(_))
+                || (!mouse_is_within_popup
+                    && matches!(kind, MouseEventKind::ScrollDown | MouseEventKind::ScrollUp)))
+        {
             let close_fn: Callback = Box::new(|compositor, _| {
                 // remove the layer
                 compositor.remove(self.id.as_ref());
@@ -234,11 +243,6 @@ impl<T: Component> Popup<T> {
 
             return EventResult::Ignored(Some(close_fn));
         }
-
-        let mouse_is_within_popup = x >= self.area.left()
-            && x < self.area.right()
-            && y >= self.area.top()
-            && y < self.area.bottom();
 
         if !mouse_is_within_popup {
             return EventResult::Ignored(None);
@@ -386,5 +390,36 @@ impl<T: Component> Component for Popup<T> {
 
     fn id(&self) -> Option<&'static str> {
         Some(self.id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::Text;
+    use helix_view::input::KeyModifiers;
+
+    #[test]
+    fn auto_close_popup_on_scroll_outside() {
+        let mut popup = Popup::new("hover", Text::new("Hover text".into())).auto_close(true);
+        popup.area = Rect::new(2, 2, 10, 5);
+        let mut event = MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 2,
+            row: 2,
+            modifiers: KeyModifiers::empty(),
+        };
+
+        assert!(matches!(
+            popup.handle_mouse_event(&event),
+            EventResult::Consumed(None)
+        ));
+        assert_eq!(popup.scroll_half_pages, 1);
+
+        event.row = popup.area.bottom();
+        assert!(matches!(
+            popup.handle_mouse_event(&event),
+            EventResult::Ignored(Some(_))
+        ));
     }
 }
