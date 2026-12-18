@@ -859,6 +859,20 @@ mod test {
             char_idx_at_visual_offset(slice, 0, 0, 2, &text_fmt, &annotations).0,
             6
         );
+
+        // An empty replacement takes no columns, so the click maps to the
+        // first visible character after the hidden range.
+        let empty_conceals = [Conceal::new(0, 5, "")];
+        let mut annotations = TextAnnotations::default();
+        annotations.add_conceal(&empty_conceals, std::iter::once(0..0), None);
+        assert_eq!(
+            char_idx_at_visual_offset(slice, 0, 0, 0, &text_fmt, &annotations).0,
+            5
+        );
+        assert_eq!(
+            char_idx_at_visual_offset(slice, 0, 0, 1, &text_fmt, &annotations).0,
+            6
+        );
     }
 
     #[test]

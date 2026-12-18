@@ -38,7 +38,8 @@ pub enum GraphemeSource {
         highlight: Option<Highlight>,
     },
     /// Replacement text for concealed document text. `codepoints` counts the
-    /// concealed document characters so that positions stay correct.
+    /// concealed document characters so that positions stay correct. An empty
+    /// replacement hides the text and has zero visual width.
     Concealed {
         codepoints: u32,
         highlight: Option<Highlight>,
@@ -317,13 +318,10 @@ impl<'t> DocumentFormatter<'t> {
         let (grapheme, source) =
             if let Some((grapheme, highlight)) = self.next_inline_annotation_grapheme(char_pos) {
                 (grapheme.into(), GraphemeSource::VirtualText { highlight })
-            } else if let Some((conceal, highlight)) =
-                self.annotations
-                    .conceal_at(char_pos)
-                    .filter(|(conceal, _)| {
-                        !conceal.replacement.is_empty()
-                            && self.conceal_end_at_grapheme_boundary(char_pos, conceal)
-                    })
+            } else if let Some((conceal, highlight)) = self
+                .annotations
+                .conceal_at(char_pos)
+                .filter(|(conceal, _)| self.conceal_end_at_grapheme_boundary(char_pos, conceal))
             {
                 let mut skipped_chars = 0;
                 while char_pos + skipped_chars < conceal.end {
@@ -340,12 +338,16 @@ impl<'t> DocumentFormatter<'t> {
                 );
                 let mut replacement_graphemes =
                     UnicodeSegmentation::graphemes(&*conceal.replacement, true);
-                let first = replacement_graphemes
-                    .next()
-                    .expect("conceal replacement must not be empty");
-                self.conceal_graphemes = Some((replacement_graphemes, highlight));
+                let grapheme = if let Some(first) = replacement_graphemes.next() {
+                    self.conceal_graphemes = Some((replacement_graphemes, highlight));
+                    first.into()
+                } else {
+                    // An empty replacement hides the text. Emit a zero-width
+                    // conceal marker so document positions stay correct.
+                    "".into()
+                };
                 (
-                    first.into(),
+                    grapheme,
                     GraphemeSource::Concealed {
                         codepoints: skipped_chars as u32,
                         highlight,

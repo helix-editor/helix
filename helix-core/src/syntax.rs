@@ -1332,9 +1332,6 @@ impl ConcealQuery {
                 key: "conceal",
                 val: Some(text),
             } => {
-                if text.is_empty() {
-                    return Err("property 'conceal' must not be empty".into());
-                }
                 if text.contains('\n') || text.contains('\r') {
                     return Err("property 'conceal' must not contain line breaks".into());
                 }
@@ -1424,10 +1421,18 @@ mod test {
             .collect_conceal_ranges(multiline_source.slice(..), |_| Some(&multiline_query))
             .is_empty());
 
-        // The replacement text must not be empty or span lines.
-        assert!(
-            ConcealQuery::new(grammar, r#"((identifier) @conceal (#set! conceal ""))"#).is_err()
-        );
+        // An empty replacement hides the text.
+        let hidden_query = ConcealQuery::new(
+            grammar,
+            r#"((identifier) @conceal (#eq? @conceal "foo") (#set! conceal ""))"#,
+        )
+        .unwrap();
+        let ranges = syntax.collect_conceal_ranges(source.slice(..), |_| Some(&hidden_query));
+        assert_eq!(ranges.len(), 1);
+        assert_eq!((ranges[0].start, ranges[0].end), (12, 15));
+        assert!(ranges[0].replacement.is_empty());
+
+        // The replacement text must not span lines.
         assert!(
             ConcealQuery::new(grammar, r#"((identifier) @conceal (#set! conceal "a\nb"))"#)
                 .is_err()

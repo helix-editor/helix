@@ -85,8 +85,8 @@ impl Overlay {
 ///
 /// `start` and `end` are character indices into the document. The range must
 /// not contain line breaks. The replacement text must not contain line breaks.
-/// An empty replacement is ignored by the formatter. Ranges that are not
-/// aligned to grapheme boundaries are ignored by the formatter.
+/// An empty replacement hides the range and takes no visual columns. Ranges
+/// that are not aligned to grapheme boundaries are ignored by the formatter.
 #[derive(Debug, Clone)]
 pub struct Conceal {
     pub start: usize,

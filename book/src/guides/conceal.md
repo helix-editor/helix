@@ -26,8 +26,8 @@ replacement text with the `conceal` property:
 The node names depend on the grammar. Use `:tree-sitter-subtree` to inspect the
 syntax tree under the cursor while writing queries.
 
-The replacement text must not be empty and must not contain line breaks. Nodes
-that span multiple lines are skipped. If two captured ranges overlap, Helix
+The replacement text must not contain line breaks. An empty replacement hides
+the matched text. Nodes that span multiple lines are skipped. If two captured ranges overlap, Helix
 keeps the first range in document order (the longer range if they start at the
 same position).
 

@@ -228,7 +228,7 @@ fn conceal() {
         ),
         "foo \nbar "
     );
-    // An empty replacement is ignored and the text is shown normally.
+    // An empty replacement hides the range and takes no visual columns.
     assert_eq!(
         conceal_text(
             "hello world",
@@ -236,7 +236,26 @@ fn conceal() {
             &[Conceal::new(0, 5, "")],
             std::iter::once(0..0)
         ),
-        "hello world "
+        " world "
+    );
+    assert_eq!(
+        conceal_text(
+            "foo bar baz",
+            true,
+            &[Conceal::new(4, 7, "")],
+            std::iter::once(0..0)
+        ),
+        "foo  baz "
+    );
+    // Empty conceal over a full multi-char grapheme hides it.
+    assert_eq!(
+        conceal_text(
+            "e\u{301}x",
+            false,
+            &[Conceal::new(0, 2, "")],
+            std::iter::once(0..0)
+        ),
+        "x "
     );
     // Ranges that start in a skip range are shown instead of concealed.
     assert_eq!(
@@ -312,6 +331,19 @@ fn conceal() {
     )
     .collect_to_str();
     assert_eq!(formatted, "X world ");
+    // Inline annotations after a hidden range move left with the text.
+    let empty_conceals = [Conceal::new(0, 5, "")];
+    let annotations = [InlineAnnotation::new(6, "!")];
+    let formatted = DocumentFormatter::new_at_prev_checkpoint(
+        "hello world".into(),
+        &TextFormat::new_test(false),
+        TextAnnotations::default()
+            .add_inline_annotations(&annotations, None)
+            .add_conceal(&empty_conceals, std::iter::once(0..0), None),
+        0,
+    )
+    .collect_to_str();
+    assert_eq!(formatted, " !world ");
 }
 
 #[test]

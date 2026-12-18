@@ -110,6 +110,9 @@ pub fn render_grapheme(g: &str) -> Cow<'_, str> {
 
 #[must_use]
 pub fn grapheme_width(g: &str) -> usize {
+    if g.is_empty() {
+        return 0;
+    }
     if g.as_bytes()[0] <= 127 {
         // Fast-path ascii.
         // Point 1: theoretically, ascii control characters should have zero
