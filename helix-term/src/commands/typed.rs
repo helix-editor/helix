@@ -2663,7 +2663,20 @@ fn run_shell_command(
     let args = args.join(" ");
 
     let callback = async move {
-        let output = shell_impl_async(&shell, &args, None).await?;
+        // :sh only shows output, so show all of it: stdout, then stderr, and the exit
+        // status of a failing command (whose stdout often is the useful part, e.g. a linter).
+        let output = shell_output_async(&shell, &args, None).await?;
+        let failed = (!output.status.success()).then(|| match output.status.code() {
+            Some(exit_code) => format!("Command failed: status {exit_code}"),
+            None => "Command failed".to_string(),
+        });
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let output = match (stdout.trim().is_empty(), stderr.trim().is_empty()) {
+            (_, true) => stdout.into_owned(),
+            (true, false) => stderr.into_owned(),
+            (false, false) => format!("{}\n{}", stdout.trim_end(), stderr),
+        };
         let call: job::Callback = Callback::EditorCompositor(Box::new(
             move |editor: &mut Editor, compositor: &mut Compositor| {
                 if !output.trim().is_empty() {
@@ -2676,7 +2689,10 @@ fn run_shell_command(
                     ));
                     compositor.replace_or_push("shell", popup);
                 }
-                editor.set_status("Command run");
+                match failed {
+                    Some(msg) => editor.set_error(msg),
+                    None => editor.set_status("Command run"),
+                }
             },
         ));
         Ok(call)
