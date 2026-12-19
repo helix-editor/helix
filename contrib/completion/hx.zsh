@@ -21,6 +21,7 @@ _hx() {
 		"--config[Specifies a file to use for configuration]" \
 		"-w[Specify initial working directory]" \
 		"--working-dir[Specify initial working directory]" \
+		"--project-config-dir[Read project configuration from <path>/.helix]:directory:_directories" \
 		"--log[Specifies a file to use for logging]" \
 		"*:file:_files"
 

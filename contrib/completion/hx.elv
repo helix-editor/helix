@@ -52,5 +52,6 @@ set edit:completion:arg-completer[hx] = {|@args|
   $candidate "--vsplit" "(Splits all given files vertically)"
   $candidate "--hsplit" "(Splits all given files horizontally)"
   $candidate "--config" "(Specifies a file to use for configuration)"
+  $candidate "--project-config-dir" "(Reads project configuration from <path>/.helix)"
   $candidate "--log" "(Specifies a file to write log data into)"
 }

@@ -18,6 +18,7 @@ pub struct Args {
     pub verbosity: u64,
     pub log_file: Option<PathBuf>,
     pub config_file: Option<PathBuf>,
+    pub project_config_dir: Option<PathBuf>,
     pub files: IndexMap<PathBuf, Vec<Position>>,
     pub working_directory: Option<PathBuf>,
 }
@@ -73,6 +74,16 @@ impl Args {
                     Some(path) => args.config_file = Some(path.into()),
                     None => anyhow::bail!("--config must specify a path to read"),
                 },
+                "--project-config-dir" => {
+                    let Some(path) = argv.next() else {
+                        anyhow::bail!("--project-config-dir requires a directory")
+                    };
+                    let dir = helix_stdx::path::canonicalize(&path);
+                    if path.is_empty() || !dir.is_dir() {
+                        anyhow::bail!("--project-config-dir: {path} is not a directory")
+                    }
+                    args.project_config_dir = Some(dir);
+                }
                 "--log" => match argv.next().as_deref() {
                     Some(path) => args.log_file = Some(path.into()),
                     None => anyhow::bail!("--log must specify a path to write"),

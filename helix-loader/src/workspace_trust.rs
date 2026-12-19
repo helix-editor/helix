@@ -247,9 +247,12 @@ impl WorkspaceTrust {
         demote_for_query(raw, query)
     }
 
-    /// Query trust for the current working directory's workspace.
+    /// Query trust for the workspace supplying the requested capability.
     pub fn query_current(&self, query: TrustQuery) -> TrustStatus {
-        let workspace = find_workspace().0;
+        let workspace = match query {
+            TrustQuery::LocalConfig => crate::project_config_dir(),
+            _ => find_workspace().0,
+        };
         self.query(&workspace, query)
     }
 

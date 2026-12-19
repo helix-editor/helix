@@ -33,3 +33,22 @@ signal to the Helix process, such as by using the command `pkill -USR1 hx`.
 Finally, you can have a `config.toml` and a `languages.toml` local to a project by putting it under a `.helix` directory in your repository.
 Its settings will be merged with the configuration directory and the built-in configuration.
 
+To share project settings across repositories, pass the directory containing
+`.helix` to `--project-config-dir`. For example, from a repository subdirectory:
+
+```sh
+hx --project-config-dir ~/projects/shared main.rs
+```
+
+Helix looks for `~/projects/shared/.helix/config.toml` and
+`~/projects/shared/.helix/languages.toml` instead of searching the current
+workspace. The directory must exist. Relative paths are resolved from where
+you launch Helix, before `--working-dir` takes effect. The choice persists
+across `:cd` and `:config-reload`. It doesn't change the working directory,
+file arguments, or language server root detection. `--config` still selects
+the user configuration that project settings override.
+
+[Workspace trust](./workspace-trust.md) applies to the selected directory.
+To trust it after inspecting its contents, open a file in that workspace
+with Helix and run `:workspace-trust`. Trusting the repository you're editing
+doesn't grant trust to a separate configuration directory.
