@@ -260,20 +260,48 @@ fn is_glob_relative(source: &str) -> bool {
     // > glob is relative to the directory level of the particular `.editorconfig` file itself.
     let mut chars = source.chars();
     let mut in_class = false;
+    // A slash inside a character class is only a separator if the class
+    // turns out to be unclosed: then the `[` was a literal all along.
+    let mut slash_in_class = false;
+    // A `]` immediately after `[` or `[!` is a literal member of the
+    // class, not its closing bracket.
+    let mut at_class_start = false;
+    let mut after_negation = false;
     while let Some(c) = chars.next() {
         match c {
             // An escaped character is a literal, never a separator or
             // the start/end of a character class.
             '\\' => {
                 chars.next();
+                at_class_start = false;
+                after_negation = false;
             }
-            '[' if !in_class => in_class = true,
-            ']' if in_class => in_class = false,
+            '[' if !in_class => {
+                in_class = true;
+                slash_in_class = false;
+                at_class_start = true;
+            }
+            '!' if at_class_start => {
+                at_class_start = false;
+                after_negation = true;
+            }
+            ']' if in_class && !at_class_start && !after_negation => {
+                in_class = false;
+                slash_in_class = false;
+            }
             '/' if !in_class => return true,
-            _ => {}
+            '/' => {
+                slash_in_class = true;
+                at_class_start = false;
+                after_negation = false;
+            }
+            _ => {
+                at_class_start = false;
+                after_negation = false;
+            }
         }
     }
-    false
+    in_class && slash_in_class
 }
 
 #[cfg(test)]
@@ -291,6 +319,15 @@ mod test {
         // A slash outside the classes still makes the glob relative.
         assert!(is_glob_relative("[a/b]/c.txt"));
         assert!(is_glob_relative("[a/b]c/d.txt"));
+        // An unclosed `[` is a literal, so a slash after it is still a
+        // path separator.
+        assert!(is_glob_relative("foo[/bar"));
+        assert!(!is_glob_relative("foo[/bar]"));
+        // A `]` right after `[` or `[!` is a literal member of the
+        // class and does not close it.
+        assert!(!is_glob_relative("[]/]"));
+        assert!(!is_glob_relative("[!]/]"));
+        assert!(is_glob_relative("[]/"));
     }
 
     fn editor_config(path: impl AsRef<Path>, source: &str) -> EditorConfig {
