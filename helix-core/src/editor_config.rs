@@ -421,4 +421,30 @@ mod test {
             }
         );
     }
+
+    #[test]
+    fn degenerate_root_slash_section_test() {
+        let source = r#"
+        [*]
+        indent_size = 4
+
+        [/]
+        indent_size = 2
+        "#;
+
+        assert_eq!(
+            editor_config("main.rs", source),
+            EditorConfig {
+                tab_width: NonZeroU8::new(4),
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            editor_config("subdir/main.rs", source),
+            EditorConfig {
+                tab_width: NonZeroU8::new(4),
+                ..Default::default()
+            }
+        );
+    }
 }
