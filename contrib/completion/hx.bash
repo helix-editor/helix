@@ -8,6 +8,10 @@ _hx() {
     prev="${COMP_WORDS[COMP_CWORD - 1]}"
 
     case "$prev" in
+    --project-config-dir)
+        mapfile -t COMPREPLY < <(compgen -d -- "$cur")
+        return 0
+        ;;
     -g | --grammar)
         mapfile -t COMPREPLY < <(compgen -W 'fetch build' -- "$cur")
         return 0
@@ -21,7 +25,7 @@ _hx() {
 
     case "$2" in
     -*)
-        mapfile -t COMPREPLY < <(compgen -W "-h --help --strict --tutor -V --version -v -vv -vvv --health -g --grammar --vsplit --hsplit -c --config --log" -- """$2""")
+        mapfile -t COMPREPLY < <(compgen -W "-h --help --strict --tutor -V --version -v -vv -vvv --health -g --grammar --vsplit --hsplit -c --config --project-config-dir --log" -- """$2""")
         return 0
         ;;
     *)

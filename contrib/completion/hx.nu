@@ -26,5 +26,6 @@ export extern hx [
     --vsplit,                                   # Splits all given files vertically into different windows
     --hsplit,                                   # Splits all given files horizontally into different windows
     --working-dir(-w): glob,                    # Specify an initial working directory
+    --project-config-dir: glob,                # Read project configuration from <path>/.helix
     ...files: glob,                             # Sets the input file to use, position can also be specified via file[:row[:col]]
 ]

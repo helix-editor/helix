@@ -13,6 +13,7 @@ static RUNTIME_DIRS: std::sync::LazyLock<Vec<PathBuf>> =
     std::sync::LazyLock::new(prioritize_runtime_dirs);
 
 static CONFIG_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+static PROJECT_CONFIG_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 static LOG_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
@@ -144,16 +145,44 @@ pub fn config_file() -> PathBuf {
     CONFIG_FILE.get().map(|path| path.to_path_buf()).unwrap()
 }
 
+/// An explicit project can supply settings even without a user config file.
+pub fn read_config_file() -> std::io::Result<String> {
+    let path = config_file();
+    match std::fs::read_to_string(&path) {
+        Err(err)
+            if err.kind() == std::io::ErrorKind::NotFound
+                && PROJECT_CONFIG_DIR.get().is_some()
+                && path == default_config_file() =>
+        {
+            Ok(String::new())
+        }
+        result => result,
+    }
+}
+
 pub fn log_file() -> PathBuf {
     LOG_FILE.get().map(|path| path.to_path_buf()).unwrap()
 }
 
+/// Pin project configuration to an absolute directory for this session.
+pub fn initialize_project_config_dir(dir: PathBuf) {
+    PROJECT_CONFIG_DIR.set(dir).ok();
+}
+
+// Only configuration lookup and its trust check use the override.
+fn project_config_dir() -> PathBuf {
+    PROJECT_CONFIG_DIR
+        .get()
+        .cloned()
+        .unwrap_or_else(|| find_workspace().0)
+}
+
 pub fn workspace_config_file() -> PathBuf {
-    find_workspace().0.join(".helix").join("config.toml")
+    project_config_dir().join(".helix").join("config.toml")
 }
 
 pub fn workspace_lang_config_file() -> PathBuf {
-    find_workspace().0.join(".helix").join("languages.toml")
+    project_config_dir().join(".helix").join("languages.toml")
 }
 
 pub fn lang_config_file() -> PathBuf {
