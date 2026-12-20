@@ -183,6 +183,26 @@ async fn await_chain() -> Result<i32, Error> {
     Ok(value)
 }
 
+async fn chain() {
+    let value = client
+        .request()
+//                ^ 8 eof
+        .await?
+//             ^ 8 eof
+        .parse()?
+//               ^ 8 eof
+        .unwrap_or_default();
+//                           ^ 4 eof
+    let response = Request::new(
+        url,
+    )
+    .send()
+//         ^ 4 eof
+    .await?
+//         ^ 4 eof
+    .json();
+}
+
 fn block_rhs() -> i32 {
     let x = {
         let a = 1;
