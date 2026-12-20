@@ -52,3 +52,37 @@ are joined with newlines. Pasting from these registers will paste multiple
 selections if the clipboard was last yanked to by the Helix session. Otherwise
 the clipboard contents are pasted as one selection.
 
+
+#### Numbering selections with the `#` register
+
+The `#` register is most useful when you have multiple selections and want
+each of them to get its own number. Pasting from it with `"#p` inserts the
+selection indices (`1` for the first selection, `2` for the second, and so
+on), one value per selection.
+
+It also changes how the increment and decrement commands (`Ctrl-a` and
+`Ctrl-x`) behave. Without a register, `Ctrl-a` adds the same amount to every
+selected number. With the `#` register selected first, the amount grows by
+one for each subsequent selection, which gives a progressive increment
+similar to Vim's `g Ctrl-a`. For example, starting with three selections on
+the `0`s in:
+
+```text
+item 0
+item 0
+item 0
+```
+
+pressing `"#` followed by `Ctrl-a` turns them into:
+
+```text
+item 1
+item 2
+item 3
+```
+
+The first selection is incremented by 1, the second by 2, and the third by
+3. `"#` followed by `Ctrl-x` does the same in the other direction,
+subtracting 1 from the first selection, 2 from the second, and so on. This
+is handy for renumbering a list or generating a sequence without typing each
+number by hand.
