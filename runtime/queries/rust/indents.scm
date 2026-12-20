@@ -122,6 +122,27 @@
   (#match? @val "(\\A[^\\n\\r]+(\\(|\\{|\\[)[\\t ]*(\\n|\\r))")
 )
 
+(call_expression
+  function: (field_expression
+    value: (_) @receiver
+    "." @dot)
+  (#not-same-line? @receiver @dot)
+  (#not-match? @receiver "(\\A[^\\n\\r]+(\\(|\\{|\\[)[\\t ]*(\\n|\\r))")
+) @extend
+(try_expression
+  [
+    (call_expression
+      function: (field_expression
+        value: (_) @receiver
+        "." @dot))
+    (await_expression
+      (_) @receiver
+      "." @dot)
+  ]
+  (#not-same-line? @receiver @dot)
+  (#not-match? @receiver "(\\A[^\\n\\r]+(\\(|\\{|\\[)[\\t ]*(\\n|\\r))")
+) @indent @extend
+
 ; Indent if guards in patterns.
 ; Since the tree-sitter grammar doesn't create a node for the if expression,
 ; it's not possible to do this correctly in all cases. Indenting the tail of the

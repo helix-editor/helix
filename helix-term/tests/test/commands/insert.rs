@@ -533,6 +533,27 @@ async fn test_open_below_with_multiple_cursors() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn test_open_below_in_rust_method_chain() -> anyhow::Result<()> {
+    test((
+        indoc! {"\
+            fn main() {
+                let value = client
+                    .#[r|]#equest()
+            }
+            "},
+        ":lang rust<ret>o",
+        indoc! {"\
+            fn main() {
+                let value = client
+                    .request()
+                    #[\n|]#
+            }
+            "},
+    ))
+    .await
+}
+
 /// NOTE: To make the `open_above` comment-aware, we're setting the language for each test to rust.
 #[tokio::test(flavor = "multi_thread")]
 async fn test_open_above_with_comments() -> anyhow::Result<()> {

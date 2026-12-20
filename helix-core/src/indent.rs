@@ -931,7 +931,23 @@ fn init_indent_query<'a, 'b>(
             open = Some(parent);
         }
         if let Some(open) = open {
-            return Some((open, query_result.indent_captures, opaque_ranges, true));
+            let mut node = open.clone();
+            if let Some(preceding) = missing
+                .start_byte()
+                .checked_sub(1)
+                .and_then(|end| open.descendant_for_byte_range(end, missing.start_byte()))
+            {
+                extend_nodes(
+                    &mut node,
+                    preceding,
+                    &extend_captures,
+                    text,
+                    line,
+                    tab_width,
+                    indent_width,
+                );
+            }
+            return Some((node, query_result.indent_captures, opaque_ranges, true));
         }
     }
 
