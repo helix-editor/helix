@@ -436,6 +436,27 @@ impl Client {
         self.workspace_folders.lock()
     }
 
+    /// Resolves a `workspace/configuration` request against this server's configuration.
+    /// Each item gets the (sub-)section it asks for, or `None` if there is none.
+    pub fn workspace_configuration(&self, params: &lsp::ConfigurationParams) -> Vec<Option<Value>> {
+        params
+            .items
+            .iter()
+            .map(|item| {
+                let mut config = self.config()?;
+                if let Some(section) = item.section.as_ref() {
+                    // for some reason some lsps send an empty string (observed in 'vscode-eslint-language-server')
+                    if !section.is_empty() {
+                        for part in section.split('.') {
+                            config = config.get(part)?;
+                        }
+                    }
+                }
+                Some(config.clone())
+            })
+            .collect()
+    }
+
     /// Execute a RPC request on the language server.
     fn call<R: lsp::request::Request>(
         &self,

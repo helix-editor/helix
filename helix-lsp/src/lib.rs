@@ -966,7 +966,58 @@ fn start_client(
         initialize_notify.notify_one();
     });
 
+    let incoming = answer_state_requests(Arc::downgrade(&client), incoming);
+
     Ok(NewClient(client, incoming))
+}
+
+/// Answers server requests that only read state stored on the [`Client`]
+/// (`workspace/workspaceFolders` and `workspace/configuration`) as soon as they arrive,
+/// and forwards every other message unchanged.
+///
+/// The editor's event loop does not run while the main thread is blocked waiting on a
+/// language server, e.g. for the format-on-save request of `:wq`. A server that needs one of
+/// these answers before it can reply would otherwise stall until the request times out.
+fn answer_state_requests(
+    client: std::sync::Weak<Client>,
+    mut incoming: UnboundedReceiver<(LanguageServerId, Call)>,
+) -> UnboundedReceiver<(LanguageServerId, Call)> {
+    use lsp::request::Request;
+
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some((server_id, call)) = incoming.recv().await {
+            if let (Call::MethodCall(request), Some(client)) = (&call, client.upgrade()) {
+                let reply = match request.method.as_str() {
+                    lsp::request::WorkspaceFoldersRequest::METHOD => {
+                        Some(serde_json::json!(&*client.workspace_folders().await))
+                    }
+                    lsp::request::WorkspaceConfiguration::METHOD => request
+                        .params
+                        .clone()
+                        .parse::<lsp::ConfigurationParams>()
+                        .ok()
+                        .map(|params| serde_json::json!(client.workspace_configuration(&params))),
+                    _ => None,
+                };
+                // Malformed requests are forwarded so the editor reports the parse error.
+                if let Some(reply) = reply {
+                    if let Err(err) = client.reply(request.id.clone(), Ok(reply)) {
+                        log::error!(
+                            "Failed to send reply to server '{}' request {}: {err}",
+                            client.name(),
+                            request.id
+                        );
+                    }
+                    continue;
+                }
+            }
+            if tx.send((server_id, call)).is_err() {
+                break;
+            }
+        }
+    });
+    rx
 }
 
 /// Find an LSP workspace of a file using the following mechanism:
