@@ -466,22 +466,37 @@ you to selectively add search terms to your selections.
 
 Keys to use within picker. Remapping currently not supported.
 See the documentation page on [pickers](./pickers.md) for more info.
-[Prompt](#prompt) keybinds also work in pickers, except where they conflict with picker keybinds.
+[Prompt](#prompt) keybinds also work in pickers while in search mode, except where they conflict with picker keybinds.
 
-| Key                          | Description                                                |
-| -----                        | -------------                                              |
-| `Shift-Tab`, `Up`, `Ctrl-p`  | Previous entry                                             |
-| `Tab`, `Down`, `Ctrl-n`      | Next entry                                                 |
-| `PageUp`, `Ctrl-u`           | Page up                                                    |
-| `PageDown`, `Ctrl-d`         | Page down                                                  |
-| `Home`                       | Go to first entry                                          |
-| `End`                        | Go to last entry                                           |
-| `Enter`                      | Open selected                                              |
-| `Alt-Enter`                  | Open selected in the background without closing the picker |
-| `Ctrl-s`                     | Open horizontally                                          |
-| `Ctrl-v`                     | Open vertically                                            |
-| `Ctrl-t`                     | Toggle preview                                             |
-| `Escape`, `Ctrl-c`           | Close picker                                               |
+| Key                          | Description                                                        |
+| -----                        | -------------                                                      |
+| `Shift-Tab`, `Up`, `Ctrl-p`  | Previous entry                                                     |
+| `Tab`, `Down`, `Ctrl-n`      | Next entry                                                         |
+| `PageUp`, `Ctrl-u`           | Page up                                                            |
+| `PageDown`, `Ctrl-d`         | Page down                                                          |
+| `Home`                       | Go to first entry                                                  |
+| `End`                        | Go to last entry                                                   |
+| `Enter`                      | Open selected                                                      |
+| `Alt-Enter`                  | Open selected in the background without closing the picker         |
+| `Ctrl-s`                     | Open horizontally                                                  |
+| `Ctrl-v`                     | Open vertically                                                    |
+| `Ctrl-t`                     | Toggle preview                                                     |
+| `Escape`                     | Switch from search mode to normal mode, or close in normal mode    |
+| `Ctrl-c`                     | Close picker                                                       |
+
+### Picker normal mode
+
+Pressing `Escape` in search mode switches the picker into normal mode (indicated by `[NOR]` in the input bar). Pickers can also start in normal mode by setting `default-normal-mode = true` under `[editor.picker]`.
+
+| Key              | Description                                                               |
+| -----            | -------------                                                             |
+| `j`              | Move down (supports numeric counts, e.g. `5j`)                            |
+| `k`              | Move up (supports numeric counts, e.g. `5k`)                              |
+| `gg`             | Go to first entry (or 1-indexed `<count>gg`)                              |
+| `ge`, `G`        | Go to last entry (`<count>G` goes to 1-indexed entry)                     |
+| `/`, `i`, `a`    | Switch back to search mode                                                |
+| `q`              | Close picker                                                              |
+| `Escape`         | Cancel pending count/key, or close picker                                 |
 
 ## Prompt
 

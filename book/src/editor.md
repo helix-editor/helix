@@ -8,6 +8,7 @@
 - [`[editor.file-picker]` Section](#editorfile-picker-section)
 - [`[editor.file-explorer]` Section](#editorfile-explorer-section)
 - [`[editor.buffer-picker]` Section](#editorbuffer-picker-section)
+- [`[editor.picker]` Section](#editorpicker-section)
 - [`[editor.auto-pairs]` Section](#editorauto-pairs-section)
 - [`[editor.auto-save]` Section](#editorauto-save-section)
 - [`[editor.search]` Section](#editorsearch-section)
@@ -264,6 +265,21 @@ Example
 ```toml
 [editor.buffer-picker]
 start-position = "previous"
+```
+
+### `[editor.picker]` Section
+
+Set options for all pickers.
+
+| Key | Description | Default |
+|--|--|---------|
+|`default-normal-mode` | Start pickers in normal mode instead of search mode | `false` |
+
+Example
+
+```toml
+[editor.picker]
+default-normal-mode = true
 ```
 
 ### `[editor.auto-pairs]` Section

@@ -267,19 +267,11 @@ impl Default for FileExplorerConfig {
     }
 }
 
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", default, deny_unknown_fields)]
 pub struct PickerConfig {
-    /// Start pickers in navigation mode (j/k motions) instead of search mode. Defaults to false.
-    pub default_navigation_mode: bool
-}
-impl Default for PickerConfig {
-    fn default() -> Self {
-        Self {
-            default_navigation_mode: false
-        }
-    }
+    /// Start pickers in normal mode (j/k motions) instead of insert/search mode. Defaults to false.
+    pub default_normal_mode: bool,
 }
 
 fn serialize_alphabet<S>(alphabet: &[char], serializer: S) -> Result<S::Ok, S::Error>
@@ -450,7 +442,7 @@ pub struct Config {
     pub buffer_picker: BufferPickerConfig,
     /// Workspace-trust configuration.
     pub workspace_trust: WorkspaceTrustConfig,
-    /// Picker navigation configurations
+    /// Picker configuration
     pub picker: PickerConfig,
 }
 

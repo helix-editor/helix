@@ -10,6 +10,10 @@ If a picker shows multiple columns, you may apply the filter to a specific colum
 
 You can insert the contents of a [register](./registers.md) using `Ctrl-r` followed by a register name. For example, one could insert the currently selected text using `Ctrl-r`-`.`, or the directory of the current file using `Ctrl-r`-`%` followed by `Ctrl-w` to remove the last path section. The global search picker will use the contents of the [search register](./registers.md#default-registers) if you press `Enter` without typing a filter. For example, pressing `*`-`Space-/`-`Enter` will start a global search for the currently selected text.
 
+### Normal Mode
+
+Pickers support a modal normal mode with Helix-style list motions (`j`, `k`, numeric counts, `gg`, `ge`, `G`, and `q`). Press `Escape` while filtering to enter normal mode (`[NOR]`), and `/`, `i`, or `a` to return to search mode. Set `[editor.picker].default-normal-mode = true` to open pickers directly in normal mode. See [Picker normal mode](./keymap.md#picker-normal-mode) for the full key list.
+
 ### File explorer
 
 `Space-e` opens an interactive file explorer for browsing and opening files, rooted at the workspace; `Space-.` opens one rooted at the current buffer's directory. Unlike the file picker, the explorer does not ignore most files by default; its ignore behaviour is configured separately in the [`[editor.file-explorer]`](./editor.md#editorfile-explorer-section) section.

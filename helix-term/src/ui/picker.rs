@@ -32,6 +32,7 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     io::Read,
+    num::NonZeroUsize,
     path::Path,
     sync::{
         atomic::{self, AtomicUsize},
@@ -47,6 +48,8 @@ use helix_core::{
 use helix_view::{
     editor::Action,
     graphics::{CursorKind, Margin, Modifier, Rect},
+    input::KeyEvent,
+    keyboard::{KeyCode, KeyModifiers},
     theme::Style,
     view::ViewPosition,
     Document, DocumentId, Editor,
@@ -272,8 +275,13 @@ pub struct Picker<T: 'static + Send + Sync, D: 'static> {
     /// An event handler for syntax highlighting the currently previewed file.
     preview_highlight_handler: Sender<Arc<Path>>,
     dynamic_query_handler: Option<Sender<DynamicQueryChange>>,
-    /// Indicates motions being activated for
-    navigation_mode: bool,
+    /// Whether normal mode (Helix-style list motions) is active.
+    /// `None` defers to `editor.config().picker.default_normal_mode`.
+    normal_mode: Option<bool>,
+    /// Pending numeric count prefix accumulated in normal mode (e.g. `5j`, `12k`).
+    count: Option<NonZeroUsize>,
+    /// Pending multi-key motion prefix in normal mode (e.g. `g` awaiting `g` or `e`).
+    pending_key: Option<char>,
 }
 
 impl<T: 'static + Send + Sync, D: 'static + Send + Sync> Picker<T, D> {
@@ -399,7 +407,9 @@ impl<T: 'static + Send + Sync, D: 'static + Send + Sync> Picker<T, D> {
             file_fn: None,
             preview_highlight_handler: PreviewHighlightHandler::<T, D>::default().spawn(),
             dynamic_query_handler: None,
-            navigation_mode: false,
+            normal_mode: None,
+            count: None,
+            pending_key: None,
         }
     }
 
@@ -419,9 +429,36 @@ impl<T: 'static + Send + Sync, D: 'static + Send + Sync> Picker<T, D> {
         self
     }
 
-    pub fn with_navigation_mode(mut self, navigation_mode: bool) -> Self {
-        self.navigation_mode = navigation_mode;
+    pub fn with_normal_mode(mut self, normal_mode: bool) -> Self {
+        self.normal_mode = Some(normal_mode);
         self
+    }
+
+    pub fn is_normal_mode(&self, editor: &Editor) -> bool {
+        self.normal_mode
+            .unwrap_or_else(|| editor.config().picker.default_normal_mode)
+    }
+
+    fn clear_pending(&mut self) {
+        self.count = None;
+        self.pending_key = None;
+    }
+
+    fn take_count(&mut self) -> u32 {
+        self.pending_key = None;
+        self.count
+            .take()
+            .map_or(1, |count| count.get().min(u32::MAX as usize) as u32)
+    }
+
+    fn normal_mode_indicator(&self, editor: &Editor) -> String {
+        let label = &editor.config().statusline.mode.normal;
+        match (self.count, self.pending_key) {
+            (Some(count), Some(key)) => format!("[{label} {count}{key}]"),
+            (Some(count), None) => format!("[{label} {count}]"),
+            (None, Some(key)) => format!("[{label} {key}]"),
+            (None, None) => format!("[{label}]"),
+        }
     }
 
     pub fn with_preview(
@@ -466,7 +503,8 @@ impl<T: 'static + Send + Sync, D: 'static + Send + Sync> Picker<T, D> {
         self
     }
 
-    /// Move the cursor by a number of lines, either down (`Forward`) or up (`Backward`)
+    /// Move the cursor by a number of lines, either down (`Forward`) or up (`Backward`),
+    /// wrapping around the ends of the list.
     pub fn move_by(&mut self, amount: u32, direction: Direction) {
         let len = self.matcher.snapshot().matched_item_count();
 
@@ -475,12 +513,34 @@ impl<T: 'static + Send + Sync, D: 'static + Send + Sync> Picker<T, D> {
             return;
         }
 
+        let amount = (amount % len) as u64;
+        let cursor = self.cursor.min(len - 1) as u64;
+        let len = len as u64;
+
         match direction {
             Direction::Forward => {
-                self.cursor = self.cursor.saturating_add(amount) % len;
+                self.cursor = ((cursor + amount) % len) as u32;
             }
             Direction::Backward => {
-                self.cursor = self.cursor.saturating_add(len).saturating_sub(amount) % len;
+                self.cursor = ((cursor + len - amount) % len) as u32;
+            }
+        }
+    }
+
+    /// Move the cursor by a number of lines, clamping at the first and last entry.
+    pub fn move_by_clamped(&mut self, amount: u32, direction: Direction) {
+        let len = self.matcher.snapshot().matched_item_count();
+
+        if len == 0 {
+            return;
+        }
+
+        match direction {
+            Direction::Forward => {
+                self.cursor = self.cursor.saturating_add(amount).min(len - 1);
+            }
+            Direction::Backward => {
+                self.cursor = self.cursor.saturating_sub(amount);
             }
         }
     }
@@ -507,6 +567,16 @@ impl<T: 'static + Send + Sync, D: 'static + Send + Sync> Picker<T, D> {
             .snapshot()
             .matched_item_count()
             .saturating_sub(1);
+    }
+
+    /// Move the cursor to a 0-indexed entry, clamped to the valid range.
+    pub fn to_index(&mut self, index: u32) {
+        let len = self.matcher.snapshot().matched_item_count();
+        if len == 0 {
+            self.cursor = 0;
+        } else {
+            self.cursor = index.min(len - 1);
+        }
     }
 
     pub fn selection(&self) -> Option<&T> {
@@ -730,13 +800,21 @@ impl<T: 'static + Send + Sync, D: 'static + Send + Sync> Picker<T, D> {
         );
 
         let area = inner.clip_left(1).with_height(1);
-        let line_area = area.clip_right(count.len() as u16 + 1);
+        let right_width = count.len() as u16 + 1;
+        let line_area = area.clip_right(right_width);
 
-        self.prompt.render(line_area, surface, cx);
-
-        if self.navigation_mode {
-            let indicator = Span::styled(" [NAV] ", cx.editor.theme.get("info"));
-            surface.set_spans(area.x, area.y, &Spans::from(indicator), area.width);
+        if self.is_normal_mode(cx.editor) {
+            let indicator = self.normal_mode_indicator(cx.editor);
+            let badge_width = indicator.len() as u16 + 1;
+            let prompt_area = line_area.clip_left(badge_width);
+            if prompt_area.width > 0 {
+                self.prompt.render(prompt_area, surface, cx);
+            }
+            let badge = Span::styled(indicator, cx.editor.theme.get("info"));
+            surface.set_spans(area.x, area.y, &Spans::from(badge), line_area.width);
+        } else {
+            // render the prompt first since it will clear its background
+            self.prompt.render(line_area, surface, cx);
         }
 
         surface.set_stringn(
@@ -1065,6 +1143,94 @@ impl<I: 'static + Send + Sync, D: 'static + Send + Sync> Picker<I, D> {
             (area, None)
         }
     }
+    fn handle_normal_mode_event(
+        &mut self,
+        mut key_event: KeyEvent,
+        close_fn: impl FnOnce(&mut Self) -> EventResult,
+    ) -> EventResult {
+        // Strip SHIFT on character keys so shifted characters like `G` or `/`
+        // (on keyboard layouts where `/` requires Shift) match uniformly.
+        if matches!(key_event.code, KeyCode::Char(_)) {
+            key_event.modifiers.remove(KeyModifiers::SHIFT);
+        }
+
+        if let Some(pending) = self.pending_key.take() {
+            match (pending, key_event) {
+                ('g', key!('g')) => {
+                    if let Some(count) = self.count.take() {
+                        self.to_index(count.get().saturating_sub(1).min(u32::MAX as usize) as u32);
+                    } else {
+                        self.to_start();
+                    }
+                }
+                ('g', key!('e')) => {
+                    self.count = None;
+                    self.to_end();
+                }
+                _ => {
+                    self.count = None;
+                }
+            }
+            return EventResult::Consumed(None);
+        }
+
+        match key_event {
+            key!(i @ '0'..='9') if self.count.is_some() => {
+                let i = i.to_digit(10).unwrap() as usize;
+                let count = self
+                    .count
+                    .unwrap()
+                    .get()
+                    .saturating_mul(10)
+                    .saturating_add(i);
+                if count <= 100_000_000 {
+                    self.count = NonZeroUsize::new(count);
+                }
+            }
+            key!(i @ '1'..='9') if self.count.is_none() => {
+                let i = i.to_digit(10).unwrap() as usize;
+                self.count = NonZeroUsize::new(i);
+            }
+            key!('j') => {
+                let count = self.take_count();
+                self.move_by_clamped(count, Direction::Forward);
+            }
+            key!('k') => {
+                let count = self.take_count();
+                self.move_by_clamped(count, Direction::Backward);
+            }
+            key!('g') => {
+                self.pending_key = Some('g');
+            }
+            key!('G') => {
+                if let Some(count) = self.count.take() {
+                    self.to_index(count.get().saturating_sub(1).min(u32::MAX as usize) as u32);
+                } else {
+                    self.to_end();
+                }
+            }
+            key!('/') | key!('i') | key!('a') => {
+                self.normal_mode = Some(false);
+                self.clear_pending();
+            }
+            key!('q') => {
+                self.clear_pending();
+                return close_fn(self);
+            }
+            key!(Esc) => {
+                if self.count.is_some() {
+                    self.clear_pending();
+                } else {
+                    return close_fn(self);
+                }
+            }
+            _ => {
+                self.clear_pending();
+            }
+        }
+
+        EventResult::Consumed(None)
+    }
 }
 
 impl<I: 'static + Send + Sync, D: 'static + Send + Sync> Component for Picker<I, D> {
@@ -1081,7 +1247,13 @@ impl<I: 'static + Send + Sync, D: 'static + Send + Sync> Component for Picker<I,
 
         let key_event = match event {
             Event::Key(event) => *event,
-            Event::Paste(..) => return self.prompt_handle_event(event, ctx),
+            Event::Paste(..) => {
+                if self.is_normal_mode(ctx.editor) {
+                    self.normal_mode = Some(false);
+                    self.clear_pending();
+                }
+                return self.prompt_handle_event(event, ctx);
+            }
             Event::Resize(..) => return EventResult::Consumed(None),
             // Picker is a modal and should consume mouse events so clicks don't fall
             // through to the editor underneath
@@ -1112,85 +1284,57 @@ impl<I: 'static + Send + Sync, D: 'static + Send + Sync> Component for Picker<I,
             EventResult::Consumed(Some(callback))
         };
 
-        // Handle navigation mode keys first
-        if self.navigation_mode {
-            match key_event {
-                key!(i @ '0'..='9') if ctx.editor.count.is_some() => {
-                    let i = i.to_digit(10).unwrap() as usize;
-                    let count = ctx.editor.count.unwrap().get() * 10 + i;
-                    if count > 100_000_000 {
-                        return EventResult::Consumed(None);
-                    }
-                    ctx.editor.count = std::num::NonZeroUsize::new(count);
-                    return EventResult::Consumed(None);
-                }
-                key!(i @ '1'..='9') if ctx.editor.count.is_none() => {
-                    let i = i.to_digit(10).unwrap() as usize;
-                    ctx.editor.count = std::num::NonZeroUsize::new(i);
-                    return EventResult::Consumed(None);
-                }
-                key!('j') => {
-                    let count = ctx
-                        .editor
-                        .count
-                        .take()
-                        .unwrap_or(std::num::NonZeroUsize::new(1).unwrap());
-                    self.move_by(count.get() as u32, Direction::Forward);
-                    return EventResult::Consumed(None);
-                }
-                key!('k') => {
-                    let count = ctx
-                        .editor
-                        .count
-                        .take()
-                        .unwrap_or(std::num::NonZeroUsize::new(1).unwrap());
-                    self.move_by(count.get() as u32, Direction::Backward);
-                    return EventResult::Consumed(None);
-                }
-                key!('/') => {
-                    self.navigation_mode = false;
-                    ctx.editor.count = None;
-                    return EventResult::Consumed(None);
-                }
-                key!(Esc) => return close_fn(self),
-                _ => {}
-            }
-        } else {
-            match key_event {
-                key!(Esc) => self.navigation_mode = true,
-                _ => {
-                    self.prompt_handle_event(event, ctx);
-                }
-            }
-        }
-
-        // These keys work regardless of naviation mode
+        // Keys that work regardless of picker mode
         match key_event {
             shift!(Tab) | key!(Up) | ctrl!('p') => {
-                self.move_by(1, Direction::Backward);
+                let count = self.take_count();
+                self.move_by(count, Direction::Backward);
+                return EventResult::Consumed(None);
             }
             key!(Tab) | key!(Down) | ctrl!('n') => {
-                self.move_by(1, Direction::Forward);
+                let count = self.take_count();
+                self.move_by(count, Direction::Forward);
+                return EventResult::Consumed(None);
             }
             key!(PageDown) | ctrl!('d') => {
-                self.page_down();
+                let count = self.take_count();
+                self.move_by(
+                    (self.completion_height as u32).saturating_mul(count),
+                    Direction::Forward,
+                );
+                return EventResult::Consumed(None);
             }
             key!(PageUp) | ctrl!('u') => {
-                self.page_up();
+                let count = self.take_count();
+                self.move_by(
+                    (self.completion_height as u32).saturating_mul(count),
+                    Direction::Backward,
+                );
+                return EventResult::Consumed(None);
             }
             key!(Home) => {
+                self.clear_pending();
                 self.to_start();
+                return EventResult::Consumed(None);
             }
             key!(End) => {
+                self.clear_pending();
                 self.to_end();
+                return EventResult::Consumed(None);
             }
-            ctrl!('c') => return close_fn(self),
+            ctrl!('c') => {
+                self.clear_pending();
+                return close_fn(self);
+            }
             alt!(Enter) => {
+                self.clear_pending();
                 if let Some(option) = self.selection() {
                     (self.callback_fn)(ctx, option, self.default_action);
                 }
+                return EventResult::Consumed(None);
             }
             key!(Enter) => {
+                self.clear_pending();
                 // If the prompt has a history completion and is empty, use enter to accept
                 // that completion
                 if let Some(completion) = self
@@ -1209,6 +1353,7 @@ impl<I: 'static + Send + Sync, D: 'static + Send + Sync> Component for Picker<I,
 
                     // Inserting from the history register is a paste.
                     self.handle_prompt_change(true);
+                    return EventResult::Consumed(None);
                 } else {
                     if let Some(option) = self.selection() {
                         (self.callback_fn)(ctx, option, self.default_action);
@@ -1226,26 +1371,46 @@ impl<I: 'static + Send + Sync, D: 'static + Send + Sync> Component for Picker<I,
                 }
             }
             ctrl!('s') => {
+                self.clear_pending();
                 if let Some(option) = self.selection() {
                     (self.callback_fn)(ctx, option, Action::HorizontalSplit);
                 }
                 return close_fn(self);
             }
             ctrl!('v') => {
+                self.clear_pending();
                 if let Some(option) = self.selection() {
                     (self.callback_fn)(ctx, option, Action::VerticalSplit);
                 }
                 return close_fn(self);
             }
             ctrl!('t') => {
+                self.clear_pending();
                 self.toggle_preview();
+                return EventResult::Consumed(None);
             }
             _ => {}
         }
-        EventResult::Consumed(None)
+
+        if self.is_normal_mode(ctx.editor) {
+            return self.handle_normal_mode_event(key_event, close_fn);
+        }
+
+        match key_event {
+            key!(Esc) => {
+                self.normal_mode = Some(true);
+                self.clear_pending();
+                EventResult::Consumed(None)
+            }
+            _ => self.prompt_handle_event(event, ctx),
+        }
     }
 
     fn cursor(&self, area: Rect, editor: &Editor) -> (Option<Position>, CursorKind) {
+        if self.is_normal_mode(editor) {
+            return (None, CursorKind::Hidden);
+        }
+
         let (picker_area, _) = self.layout(area);
         let area = Block::bordered()
             .inner(picker_area)
@@ -1273,3 +1438,197 @@ impl<T: 'static + Send + Sync, D> Drop for Picker<T, D> {
 }
 
 type PickerCallback<T> = Box<dyn Fn(&mut Context, &T, Action)>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::job::Jobs;
+    use arc_swap::{access::Map, ArcSwap};
+    use helix_core::syntax;
+    use helix_loader::workspace_trust::WorkspaceTrust;
+    use helix_view::theme;
+
+    struct Harness {
+        editor: Editor,
+        jobs: Jobs,
+        picker: Picker<String, ()>,
+    }
+
+    impl Harness {
+        fn new(default_normal_mode: bool, items: &[&str]) -> Self {
+            let mut config = crate::config::Config::default();
+            config.editor.picker.default_normal_mode = default_normal_mode;
+            let config = Arc::new(ArcSwap::from_pointee(config));
+            let handlers = helix_view::handlers::Handlers {
+                completions: helix_view::handlers::completion::CompletionHandler::new(
+                    tokio::sync::mpsc::channel(1).0,
+                ),
+                signature_hints: tokio::sync::mpsc::channel(1).0,
+                auto_save: tokio::sync::mpsc::channel(1).0,
+                document_colors: tokio::sync::mpsc::channel(1).0,
+                document_links: tokio::sync::mpsc::channel(1).0,
+                word_index: helix_view::handlers::word_index::Handler::spawn(),
+                pull_diagnostics: tokio::sync::mpsc::channel(1).0,
+                pull_all_documents_diagnostics: tokio::sync::mpsc::channel(1).0,
+                code_action_hint: tokio::sync::mpsc::channel(1).0,
+            };
+            let editor = Editor::new(
+                Rect::new(0, 0, 80, 24),
+                Arc::new(theme::Loader::new(&[])),
+                Arc::new(ArcSwap::from_pointee(syntax::Loader::default())),
+                Arc::new(Map::new(config, |c: &crate::config::Config| &c.editor)),
+                handlers,
+                WorkspaceTrust::fully_trusted(),
+            );
+            let columns = [Column::new("item", |item: &String, _: &()| {
+                Cell::from(item.as_str())
+            })];
+            let mut picker = Picker::new(
+                columns,
+                0,
+                items.iter().map(|s| (*s).to_string()),
+                (),
+                |_, _, _| {},
+            );
+            picker.completion_height = 5;
+            for _ in 0..100 {
+                let status = picker.matcher.tick(10);
+                if !status.running && picker.matcher.snapshot().item_count() == items.len() as u32 {
+                    break;
+                }
+            }
+            Self {
+                editor,
+                jobs: Jobs::new(),
+                picker,
+            }
+        }
+
+        fn event(&mut self, event: Event) -> bool {
+            let mut ctx = Context {
+                editor: &mut self.editor,
+                scroll: None,
+                jobs: &mut self.jobs,
+            };
+            matches!(
+                self.picker.handle_event(&event, &mut ctx),
+                EventResult::Consumed(Some(_))
+            )
+        }
+
+        fn key(&mut self, key_event: KeyEvent) -> bool {
+            self.event(Event::Key(key_event))
+        }
+
+        fn keys(&mut self, seq: &str) {
+            for ch in seq.chars() {
+                self.key(KeyEvent {
+                    code: KeyCode::Char(ch),
+                    modifiers: KeyModifiers::NONE,
+                });
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn normal_mode_motions() {
+        let mut h = Harness::new(true, &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+
+        h.keys("jk");
+        assert_eq!(h.picker.cursor, 0);
+        h.keys("k");
+        assert_eq!(h.picker.cursor, 0);
+
+        h.keys("12");
+        assert_eq!(h.picker.normal_mode_indicator(&h.editor), "[NOR 12]");
+        h.keys("j");
+        assert_eq!(h.picker.cursor, 9);
+        h.keys("4k");
+        assert_eq!(h.picker.cursor, 5);
+
+        h.keys("ge");
+        assert_eq!(h.picker.cursor, 9);
+        h.keys("gg");
+        assert_eq!(h.picker.cursor, 0);
+        h.key(shift!('G'));
+        assert_eq!(h.picker.cursor, 9);
+        h.keys("4g");
+        assert_eq!(h.picker.normal_mode_indicator(&h.editor), "[NOR 4g]");
+        h.keys("g");
+        assert_eq!(h.picker.cursor, 3);
+        h.keys("7");
+        h.key(shift!('G'));
+        assert_eq!(h.picker.cursor, 6);
+
+        // Wrapping backward move_by handles counts larger than list length
+        h.picker.move_by(23, Direction::Backward);
+        assert_eq!(h.picker.cursor, 3);
+        assert_eq!(h.editor.count, None);
+    }
+
+    #[tokio::test]
+    async fn mode_transitions_and_closing() {
+        let mut h = Harness::new(false, &["alpha", "beta", "gamma"]);
+        assert!(!h.picker.is_normal_mode(&h.editor));
+
+        // Esc switches Search -> Normal, then cancels pending state before closing
+        assert!(!h.key(key!(Esc)));
+        assert!(h.picker.is_normal_mode(&h.editor));
+        h.keys("5");
+        assert!(!h.key(key!(Esc)));
+        assert_eq!(h.picker.count, None);
+        h.keys("g");
+        assert!(!h.key(key!(Esc)));
+        assert_eq!(h.picker.pending_key, None);
+
+        // '/', 'i', 'a' (and shifted '/') return to search mode
+        for enter_key in [key!('/'), shift!('/'), key!('i'), key!('a')] {
+            h.key(enter_key);
+            assert!(!h.picker.is_normal_mode(&h.editor));
+            h.key(key!(Esc));
+            assert!(h.picker.is_normal_mode(&h.editor));
+        }
+
+        // Paste exits normal mode into search mode
+        h.event(Event::Paste("beta".into()));
+        assert!(!h.picker.is_normal_mode(&h.editor));
+        assert_eq!(h.picker.prompt.line(), "beta");
+
+        // Esc closes from normal mode; q also closes from normal mode
+        assert!(!h.key(key!(Esc)));
+        assert!(h.key(key!('q')));
+        assert!(h.key(key!(Esc)));
+    }
+
+    #[tokio::test]
+    async fn search_mode_isolation_and_render() {
+        let mut h = Harness::new(false, &["alpha", "beta", "gamma"]);
+        h.keys("alp");
+
+        // Shared navigation keys must not mutate prompt text in search mode
+        for k in [ctrl!('u'), ctrl!('d'), ctrl!('n'), ctrl!('p'), key!(Tab)] {
+            h.key(k);
+        }
+        assert_eq!(h.picker.prompt.line(), "alp");
+
+        let area = Rect::new(0, 0, 50, 10);
+        assert!(h.picker.cursor(area, &h.editor).0.is_some());
+
+        // Normal mode hides cursor and renders [NOR] without overlapping the query
+        h.key(key!(Esc));
+        assert_eq!(h.picker.cursor(area, &h.editor), (None, CursorKind::Hidden));
+
+        let mut surface = Surface::empty(area);
+        let mut ctx = Context {
+            editor: &mut h.editor,
+            scroll: None,
+            jobs: &mut h.jobs,
+        };
+        h.picker.render(area, &mut surface, &mut ctx);
+        let row: String = (0..area.width)
+            .map(|x| surface.get(x, 1).unwrap().symbol.as_str())
+            .collect();
+        assert!(row.contains("[NOR] alp"), "got: {row:?}");
+        assert!(h.key(ctrl!('c')));
+    }
+}
