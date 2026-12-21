@@ -231,6 +231,16 @@ fn languages(selection: Option<HashSet<String>>) -> std::io::Result<()> {
 
     let check_binary = |cmd: Option<&str>| check_binary_with_name(cmd.map(|cmd| (cmd, cmd)));
 
+    // An adapter without a command (e.g. `js-debug-dap`) is completed by the user's
+    // configuration, so name it instead of showing a bare `✘` that reads like "not found".
+    let check_debugger = |dap: Option<&helix_core::syntax::config::DebugAdapterConfig>| match dap {
+        Some(dap) if dap.command.is_empty() => color(
+            fit(&format!("{} (no command)", dap.name)),
+            ColorSpec::BRIGHT_YELLOW,
+        ),
+        dap => check_binary(dap.map(|dap| dap.command.as_str())),
+    };
+
     for lang in &syn_loader_conf.language {
         if selection
             .as_ref()
@@ -249,8 +259,7 @@ fn languages(selection: Option<HashSet<String>>) -> std::io::Result<()> {
         });
         write!(stdout, "{}", check_binary_with_name(cmds.next()))?;
 
-        let dap = lang.debugger.as_ref().map(|dap| dap.command.as_str());
-        write!(stdout, "{}", check_binary(dap))?;
+        write!(stdout, "{}", check_debugger(lang.debugger.as_ref()))?;
 
         let formatter = lang
             .formatter
@@ -347,14 +356,16 @@ pub fn language(lang_str: String) -> std::io::Result<()> {
 
     probe_protocol(
         "debug adapter",
-        lang.debugger.as_ref().map(|dap| dap.command.to_string()),
+        lang.debugger
+            .as_ref()
+            .map(|dap| (dap.name.as_str(), dap.command.as_str())),
     )?;
 
     probe_protocol(
         "formatter",
         lang.formatter
             .as_ref()
-            .map(|formatter| formatter.command.to_string()),
+            .map(|formatter| (formatter.command.as_str(), formatter.command.as_str())),
     )?;
 
     probe_parser(lang.grammar.as_ref().unwrap_or(&lang.language_id))?;
@@ -406,18 +417,29 @@ fn probe_protocols<'a, I: Iterator<Item = (&'a str, &'a str)> + 'a>(
 }
 
 /// Display diagnostics about LSP and DAP.
-fn probe_protocol(protocol_name: &str, server_cmd: Option<String>) -> std::io::Result<()> {
+fn probe_protocol(protocol_name: &str, server_cmd: Option<(&str, &str)>) -> std::io::Result<()> {
     let stdout = std::io::stdout();
     let mut stdout = stdout.lock();
 
     write!(stdout, "Configured {}:", protocol_name)?;
-    let Some(cmd) = server_cmd else {
+    let Some((name, cmd)) = server_cmd else {
         writeln!(stdout, "{}", " None".yellow())?;
         return Ok(());
     };
     writeln!(stdout)?;
 
-    let (diag, icon) = match helix_stdx::env::which(&cmd) {
+    if cmd.is_empty() {
+        writeln!(
+            stdout,
+            "  {} {}: {}",
+            "!".yellow(),
+            name,
+            "no command configured (set one in languages.toml)".yellow()
+        )?;
+        return Ok(());
+    }
+
+    let (diag, icon) = match helix_stdx::env::which(cmd) {
         Ok(path) => (path.display().to_string().green(), "✓".green()),
         Err(_) => (format!("'{}' not found in $PATH", cmd).red(), "✘".red()),
     };
