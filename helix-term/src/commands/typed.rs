@@ -2650,6 +2650,15 @@ fn pipe_impl(
     Ok(())
 }
 
+/// Joins the stdout and stderr of a command for display, skipping a blank one.
+fn combine_shell_output(stdout: &str, stderr: &str) -> String {
+    match (stdout.trim_end(), stderr.trim_end()) {
+        (stdout, "") => stdout.to_string(),
+        ("", stderr) => stderr.to_string(),
+        (stdout, stderr) => format!("{stdout}\n{stderr}"),
+    }
+}
+
 fn run_shell_command(
     cx: &mut compositor::Context,
     args: Args,
@@ -2670,18 +2679,15 @@ fn run_shell_command(
             Some(exit_code) => format!("Command failed: status {exit_code}"),
             None => "Command failed".to_string(),
         });
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let output = match (stdout.trim().is_empty(), stderr.trim().is_empty()) {
-            (_, true) => stdout.into_owned(),
-            (true, false) => stderr.into_owned(),
-            (false, false) => format!("{}\n{}", stdout.trim_end(), stderr),
-        };
+        let output = combine_shell_output(
+            &String::from_utf8_lossy(&output.stdout),
+            &String::from_utf8_lossy(&output.stderr),
+        );
         let call: job::Callback = Callback::EditorCompositor(Box::new(
             move |editor: &mut Editor, compositor: &mut Compositor| {
-                if !output.trim().is_empty() {
+                if !output.is_empty() {
                     let contents = ui::Markdown::new(
-                        format!("```sh\n{}\n```", output.trim_end()),
+                        format!("```sh\n{output}\n```"),
                         editor.syn_loader.clone(),
                     );
                     let popup = Popup::new("shell", contents).position(Some(
@@ -4638,4 +4644,18 @@ fn exclude_workspace(
     cx.editor.workspace_trust.exclude(&workspace);
     cx.editor.config_events.0.send(ConfigEvent::Refresh)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combines_shell_output() {
+        assert_eq!(combine_shell_output("", ""), "");
+        assert_eq!(combine_shell_output("\n", " \n"), "");
+        assert_eq!(combine_shell_output("  out\n", ""), "  out");
+        assert_eq!(combine_shell_output("\n", "err\n"), "err");
+        assert_eq!(combine_shell_output("out\n", "err\n"), "out\nerr");
+    }
 }

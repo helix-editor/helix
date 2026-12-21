@@ -6610,31 +6610,29 @@ fn shell_impl(shell: &[String], cmd: &str, input: Option<Rope>) -> anyhow::Resul
     tokio::task::block_in_place(|| helix_lsp::block_on(shell_impl_async(shell, cmd, input)))
 }
 
-/// Runs `cmd` and returns its stdout. A failing command is an error carrying its stderr
-/// (or exit status), so callers that replace or insert text never put an error message
-/// into the document; stderr of a successful command is only logged.
+/// Runs `cmd` and returns its stdout. A failing command is an error carrying the first line
+/// of its stderr (or its exit status), so callers that replace or insert text never put an
+/// error message into the document. The full stderr is only logged.
 async fn shell_impl_async(
     shell: &[String],
     cmd: &str,
     input: Option<Rope>,
 ) -> anyhow::Result<Tendril> {
     let output = shell_output_async(shell, cmd, input).await?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = stderr.trim();
+    if !stderr.is_empty() {
+        log::debug!("Command printed to stderr: {stderr}");
+    }
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stderr = stderr.trim();
-        if !stderr.is_empty() {
-            bail!("Shell command failed: {stderr}");
+        // The error is shown in the statusline, which only has room for one line.
+        if let Some(line) = stderr.lines().next() {
+            bail!("Shell command failed: {line}");
         }
         match output.status.code() {
             Some(exit_code) => bail!("Shell command failed: status {exit_code}"),
             None => bail!("Shell command failed"),
         }
-    }
-    if !output.stderr.is_empty() {
-        log::debug!(
-            "Command printed to stderr: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
     }
     Ok(Tendril::from(String::from_utf8_lossy(&output.stdout)))
 }
