@@ -6610,11 +6610,39 @@ fn shell_impl(shell: &[String], cmd: &str, input: Option<Rope>) -> anyhow::Resul
     tokio::task::block_in_place(|| helix_lsp::block_on(shell_impl_async(shell, cmd, input)))
 }
 
+/// Runs `cmd` and returns its stdout. A failing command is an error carrying the first line
+/// of its stderr (or its exit status), so callers that replace or insert text never put an
+/// error message into the document. The full stderr is only logged.
 async fn shell_impl_async(
     shell: &[String],
     cmd: &str,
     input: Option<Rope>,
 ) -> anyhow::Result<Tendril> {
+    let output = shell_output_async(shell, cmd, input).await?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = stderr.trim();
+    if !stderr.is_empty() {
+        log::debug!("Command printed to stderr: {stderr}");
+    }
+    if !output.status.success() {
+        // The error is shown in the statusline, which only has room for one line.
+        if let Some(line) = stderr.lines().next() {
+            bail!("Shell command failed: {line}");
+        }
+        match output.status.code() {
+            Some(exit_code) => bail!("Shell command failed: status {exit_code}"),
+            None => bail!("Shell command failed"),
+        }
+    }
+    Ok(Tendril::from(String::from_utf8_lossy(&output.stdout)))
+}
+
+/// Runs `cmd` in `shell` and returns its raw output: status, stdout and stderr.
+async fn shell_output_async(
+    shell: &[String],
+    cmd: &str,
+    input: Option<Rope>,
+) -> anyhow::Result<std::process::Output> {
     use std::process::Stdio;
     use tokio::process::Command;
     ensure!(!shell.is_empty(), "No shell set");
@@ -6657,24 +6685,7 @@ async fn shell_impl_async(
         process.wait_with_output().await?
     };
 
-    let output = if !output.status.success() {
-        if output.stderr.is_empty() {
-            match output.status.code() {
-                Some(exit_code) => bail!("Shell command failed: status {}", exit_code),
-                None => bail!("Shell command failed"),
-            }
-        }
-        String::from_utf8_lossy(&output.stderr)
-        // Prioritize `stderr` output over `stdout`
-    } else if !output.stderr.is_empty() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        log::debug!("Command printed to stderr: {stderr}");
-        stderr
-    } else {
-        String::from_utf8_lossy(&output.stdout)
-    };
-
-    Ok(Tendril::from(output))
+    Ok(output)
 }
 
 fn shell(cx: &mut compositor::Context, cmd: &str, behavior: &ShellBehavior) {

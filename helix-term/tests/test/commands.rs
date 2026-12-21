@@ -275,6 +275,89 @@ async fn test_multi_selection_shell_commands() -> anyhow::Result<()> {
     Ok(())
 }
 
+// These tests use `sh` syntax.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_shell_commands_stderr() -> anyhow::Result<()> {
+    // The stderr of a successful command must not replace its stdout.
+    test((
+        "#[|lorem]#",
+        "|echo foo; echo warning <gt>&2<ret>",
+        "#[|foo]#",
+    ))
+    .await?;
+
+    // A failing command must not put its error message into the document.
+    test(("#[|lorem]#", "|echo oops <gt>&2; exit 1<ret>", "#[|lorem]#")).await?;
+    test(("#[|lorem]#", "!echo oops <gt>&2; exit 1<ret>", "#[|lorem]#")).await?;
+    test((
+        "#[|lorem]#",
+        "<A-!>echo oops <gt>&2; exit 1<ret>",
+        "#[|lorem]#",
+    ))
+    .await?;
+
+    // keep-pipe keeps only the selections for which the command succeeded,
+    // also when the failing command prints to stderr.
+    test((
+        indoc! {"\
+            #[|lorem]#
+            #(|ipsum)#
+            "},
+        "$grep -q lorem || { echo nope <gt>&2; exit 1; }<ret>",
+        indoc! {"\
+            #[|lorem]#
+            ipsum
+            "},
+    ))
+    .await?;
+
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_shell_commands_status() -> anyhow::Result<()> {
+    use helix_core::diagnostic::Severity;
+
+    fn assert_status(app: &Application, expected: &str, expected_severity: Severity) {
+        let (status, &severity) = app.editor.get_status().expect("a status message");
+        assert_eq!(status.as_ref(), expected);
+        assert_eq!(severity, expected_severity);
+    }
+    let success = |app: &Application| assert_status(app, "Command run", Severity::Info);
+    let failure =
+        |app: &Application| assert_status(app, "Command failed: status 3", Severity::Error);
+
+    // `:sh` reports the exit status, whatever the command printed. All cases share one
+    // application because async jobs are only dispatched to the first one of a test.
+    test_key_sequences(
+        &mut helpers::AppBuilder::new().build()?,
+        vec![
+            (Some(":sh echo out<ret>"), Some(&success)),
+            (Some("<esc>:sh echo out; exit 3<ret>"), Some(&failure)),
+            (Some("<esc>:sh echo warning <gt>&2<ret>"), Some(&success)),
+            (
+                Some("<esc>:sh echo oops <gt>&2; exit 3<ret>"),
+                Some(&failure),
+            ),
+            (Some("<esc>:sh true<ret>"), Some(&success)),
+            (Some("<esc>:sh exit 3<ret>"), Some(&failure)),
+            // Other shell commands report the first line of stderr, or the exit status.
+            (
+                Some("<esc>!echo one <gt>&2; echo two <gt>&2; exit 3<ret>"),
+                Some(&|app| assert_status(app, "Shell command failed: one", Severity::Error)),
+            ),
+            (
+                Some("<esc>!echo out; exit 3<ret>"),
+                Some(&|app| assert_status(app, "Shell command failed: status 3", Severity::Error)),
+            ),
+        ],
+        false,
+    )
+    .await
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn test_undo_redo() -> anyhow::Result<()> {
     // A jumplist selection is created at a point which is undone.

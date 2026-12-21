@@ -2650,6 +2650,15 @@ fn pipe_impl(
     Ok(())
 }
 
+/// Joins the stdout and stderr of a command for display, skipping a blank one.
+fn combine_shell_output(stdout: &str, stderr: &str) -> String {
+    match (stdout.trim_end(), stderr.trim_end()) {
+        (stdout, "") => stdout.to_string(),
+        ("", stderr) => stderr.to_string(),
+        (stdout, stderr) => format!("{stdout}\n{stderr}"),
+    }
+}
+
 fn run_shell_command(
     cx: &mut compositor::Context,
     args: Args,
@@ -2663,12 +2672,22 @@ fn run_shell_command(
     let args = args.join(" ");
 
     let callback = async move {
-        let output = shell_impl_async(&shell, &args, None).await?;
+        // :sh only shows output, so show all of it: stdout, then stderr, and the exit
+        // status of a failing command (whose stdout often is the useful part, e.g. a linter).
+        let output = shell_output_async(&shell, &args, None).await?;
+        let failed = (!output.status.success()).then(|| match output.status.code() {
+            Some(exit_code) => format!("Command failed: status {exit_code}"),
+            None => "Command failed".to_string(),
+        });
+        let output = combine_shell_output(
+            &String::from_utf8_lossy(&output.stdout),
+            &String::from_utf8_lossy(&output.stderr),
+        );
         let call: job::Callback = Callback::EditorCompositor(Box::new(
             move |editor: &mut Editor, compositor: &mut Compositor| {
-                if !output.trim().is_empty() {
+                if !output.is_empty() {
                     let contents = ui::Markdown::new(
-                        format!("```sh\n{}\n```", output.trim_end()),
+                        format!("```sh\n{output}\n```"),
                         editor.syn_loader.clone(),
                     );
                     let popup = Popup::new("shell", contents).position(Some(
@@ -2676,7 +2695,10 @@ fn run_shell_command(
                     ));
                     compositor.replace_or_push("shell", popup);
                 }
-                editor.set_status("Command run");
+                match failed {
+                    Some(msg) => editor.set_error(msg),
+                    None => editor.set_status("Command run"),
+                }
             },
         ));
         Ok(call)
@@ -4622,4 +4644,18 @@ fn exclude_workspace(
     cx.editor.workspace_trust.exclude(&workspace);
     cx.editor.config_events.0.send(ConfigEvent::Refresh)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combines_shell_output() {
+        assert_eq!(combine_shell_output("", ""), "");
+        assert_eq!(combine_shell_output("\n", " \n"), "");
+        assert_eq!(combine_shell_output("  out\n", ""), "  out");
+        assert_eq!(combine_shell_output("\n", "err\n"), "err");
+        assert_eq!(combine_shell_output("out\n", "err\n"), "out\nerr");
+    }
 }
