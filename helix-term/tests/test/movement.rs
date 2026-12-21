@@ -121,15 +121,13 @@ async fn surround_by_character() -> anyhow::Result<()> {
 #[tokio::test(flavor = "multi_thread")]
 async fn surround_inside_pair() -> anyhow::Result<()> {
     // Works at first character of buffer
-    // TODO: Adjust test when opening pair failure is fixed
-    test(("#[(|]#something)", "mim", "#[(|]#something)")).await?;
+    test(("#[(|]#something)", "mim", "(#[something|]#)")).await?;
 
     // Inside a valid pair selects pair
     test(("some (#[t|]#ext) here", "mim", "some (#[text|]#) here")).await?;
 
     // On pair character selects pair
-    // TODO: Opening pair character is a known failure case that needs addressing
-    // test(("some #[(|]#text) here", "mim", "some (#[text|]#) here")).await?;
+    test(("some #[(|]#text) here", "mim", "some (#[text|]#) here")).await?;
     test(("some (text#[)|]# here", "mim", "some (#[text|]#) here")).await?;
 
     // No valid pair does nothing
@@ -249,19 +247,22 @@ async fn surround_inside_pair() -> anyhow::Result<()> {
 #[tokio::test(flavor = "multi_thread")]
 async fn surround_around_pair() -> anyhow::Result<()> {
     // Works at first character of buffer
-    // TODO: Adjust test when opening pair failure is fixed
-    test(("#[(|]#something)", "mam", "#[(|]#something)")).await?;
+    test(("#[(|]#something)", "mam", "#[(something)|]#")).await?;
 
     // Inside a valid pair selects pair
     test(("some (#[t|]#ext) here", "mam", "some #[(text)|]# here")).await?;
 
     // On pair character selects pair
-    // TODO: Opening pair character is a known failure case that needs addressing
-    // test(("some #[(|]#text) here", "mam", "some #[(text)|]# here")).await?;
+    test(("some #[(|]#text) here", "mam", "some #[(text)|]# here")).await?;
     test(("some (text#[)|]# here", "mam", "some #[(text)|]# here")).await?;
 
     // No valid pair does nothing
     test(("so#[m|]#e (text) here", "mam", "so#[m|]#e (text) here")).await?;
+
+    // Repeating from an opening pair character expands to outer pairs
+    test(("(so #[(|]#good) here)", "mam", "(so #[(good)|]# here)")).await?;
+    test(("(so #[(|]#good) here)", "mammam", "#[(so (good) here)|]#")).await?;
+    test(("(so #[(|]#good) here)", "2mam", "#[(so (good) here)|]#")).await?;
 
     // Count skips to outer pairs
     test((
@@ -770,6 +771,8 @@ async fn test_surround_delete() -> anyhow::Result<()> {
             "},
     ))
     .await?;
+
+    test(("x #[(|]#a) y", "mdm", "x #[a|]# y")).await?;
 
     test((
         indoc! {"\

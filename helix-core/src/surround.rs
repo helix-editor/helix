@@ -103,9 +103,17 @@ fn find_nth_closest_pairs_plain(
 ) -> Result<(usize, usize)> {
     let mut stack = Vec::with_capacity(2);
     let pos = range.from();
+    let is_cursor = range.to() == next_grapheme_boundary(text, pos);
 
     for (close_pos, ch) in (pos..).zip(text.chars_at(pos)) {
         if is_open_bracket(ch) {
+            // A cursor on an opening bracket selects that bracket's pair,
+            // so don't step over it. A wider selection starting on one
+            // still does, so that the next pair out is found.
+            if is_cursor && close_pos == pos {
+                continue;
+            }
+
             // Track open pairs encountered so that we can step over
             // the corresponding close pairs that will come up further
             // down the loop. We want to find a lone close pair whose
@@ -488,6 +496,52 @@ mod test {
             find_nth_closest_pairs_pos(None, doc.slice(..), Range::new(0, 1), 1),
             Err(Error::PairNotFound)
         )
+    }
+
+    #[test]
+    fn test_find_nth_closest_pairs_pos_cursor_on_open() {
+        let doc = Rope::from("some (text) here\n");
+        assert_eq!(
+            find_nth_closest_pairs_pos(None, doc.slice(..), Range::new(5, 6), 1),
+            Ok((5, 10))
+        );
+        assert_eq!(
+            find_nth_closest_pairs_pos(None, doc.slice(..), Range::new(6, 5), 1),
+            Ok((10, 5))
+        );
+    }
+
+    #[test]
+    fn test_find_nth_closest_pairs_pos_cursor_on_nested_open() {
+        let doc = Rope::from("((a))\n");
+        let find = |range, skip| find_nth_closest_pairs_pos(None, doc.slice(..), range, skip);
+        assert_eq!(find(Range::new(0, 1), 1), Ok((0, 4)));
+        assert_eq!(find(Range::new(1, 2), 1), Ok((1, 3)));
+        assert_eq!(find(Range::new(1, 2), 2), Ok((0, 4)));
+        assert_eq!(find(Range::new(1, 2), 3), Err(Error::PairNotFound));
+    }
+
+    #[test]
+    fn test_find_nth_closest_pairs_pos_cursor_on_unclosed_open() {
+        let doc = Rope::from("[x (abc]\n");
+        let find = |range| find_nth_closest_pairs_pos(None, doc.slice(..), range, 1);
+        assert_eq!(find(Range::new(3, 4)), Ok((0, 7)));
+
+        let doc = Rope::from("x (abc\n");
+        assert_eq!(
+            find_nth_closest_pairs_pos(None, doc.slice(..), Range::new(2, 3), 1),
+            Err(Error::PairNotFound)
+        );
+    }
+
+    #[test]
+    fn test_find_nth_closest_pairs_pos_selection_starting_on_open() {
+        // A selection wider than the opening bracket selects the next pair out
+        let doc = Rope::from("(x (good) y)\n");
+        assert_eq!(
+            find_nth_closest_pairs_pos(None, doc.slice(..), Range::new(3, 9), 1),
+            Ok((0, 11))
+        );
     }
 
     // Create a Rope and a matching Selection using a specification language.
