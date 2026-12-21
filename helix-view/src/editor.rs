@@ -267,6 +267,13 @@ impl Default for FileExplorerConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default, deny_unknown_fields)]
+pub struct PickerConfig {
+    /// Start pickers in normal mode (j/k motions) instead of insert/search mode. Defaults to false.
+    pub default_normal_mode: bool,
+}
+
 fn serialize_alphabet<S>(alphabet: &[char], serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
@@ -435,6 +442,8 @@ pub struct Config {
     pub buffer_picker: BufferPickerConfig,
     /// Workspace-trust configuration.
     pub workspace_trust: WorkspaceTrustConfig,
+    /// Picker configuration
+    pub picker: PickerConfig,
 }
 
 /// User-facing configuration for `[editor.workspace-trust]`.
@@ -1216,6 +1225,7 @@ impl Default for Config {
             kitty_keyboard_protocol: Default::default(),
             buffer_picker: BufferPickerConfig::default(),
             workspace_trust: WorkspaceTrustConfig::default(),
+            picker: PickerConfig::default(),
         }
     }
 }

@@ -240,4 +240,18 @@ mod tests {
             Err(ConfigLoadError::BadConfig(_))
         ));
     }
+
+    #[test]
+    fn parsing_picker_config() {
+        assert!(!Config::default().editor.picker.default_normal_mode);
+        assert!(!Config::load_test("").editor.picker.default_normal_mode);
+
+        let cfg = Config::load_test(
+            r#"
+            [editor.picker]
+            default-normal-mode = true
+            "#,
+        );
+        assert!(cfg.editor.picker.default_normal_mode);
+    }
 }
