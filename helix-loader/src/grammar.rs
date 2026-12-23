@@ -1,11 +1,11 @@
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::SystemTime;
 use std::{
     collections::HashSet,
+    fs, io,
     path::{Path, PathBuf},
     process::Command,
     sync::mpsc::channel,
@@ -244,6 +244,138 @@ pub fn build_grammars(target: Option<String>, strict: bool) -> Result<()> {
     }
 
     Ok(())
+}
+
+pub fn clean_grammars() -> Result<()> {
+    let keep: HashSet<String> = get_grammar_configs()?
+        .into_iter()
+        .map(|grammar| grammar.grammar_id)
+        .collect();
+
+    let mut counts = CleanCounts::default();
+    for runtime_dir in crate::runtime_dirs() {
+        let grammars_path = runtime_dir.join("grammars");
+
+        // cleanup libraries
+        remove_unused(
+            &grammars_path,
+            &keep,
+            &mut counts,
+            |entry| {
+                if !entry.file_type()?.is_file() {
+                    return Ok(None);
+                }
+                let path = entry.path();
+                if path.extension().and_then(|ext| ext.to_str()) != Some(DYLIB_EXTENSION) {
+                    return Ok(None);
+                }
+                Ok(path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .map(str::to_owned))
+            },
+            |path| fs::remove_file(path),
+        );
+
+        // cleanup source trees
+        remove_unused(
+            &grammars_path.join("sources"),
+            &keep,
+            &mut counts,
+            |entry| {
+                if !entry.file_type()?.is_dir() {
+                    return Ok(None);
+                }
+                Ok(entry.file_name().to_str().map(str::to_owned))
+            },
+            |path| fs::remove_dir_all(path),
+        );
+    }
+
+    if counts.failed > 0 {
+        bail!(
+            "removed {} unused grammar item(s), but {} could not be removed",
+            counts.removed,
+            counts.failed
+        );
+    }
+    if counts.removed == 0 {
+        println!("No unused grammars found.");
+    }
+
+    Ok(())
+}
+
+#[derive(Default)]
+struct CleanCounts {
+    removed: usize,
+    failed: usize,
+}
+
+/// Removes every entry of `dir` whose grammar id is not in `keep`.
+///
+/// `grammar_id` returns the grammar id an entry belongs to, or `None` if the
+/// entry should be left alone. `remove` deletes the entry.
+fn remove_unused(
+    dir: &Path,
+    keep: &HashSet<String>,
+    counts: &mut CleanCounts,
+    grammar_id: impl Fn(&fs::DirEntry) -> io::Result<Option<String>>,
+    remove: impl Fn(&Path) -> io::Result<()>,
+) {
+    let entries = match read_dir_if_exists(dir) {
+        Ok(Some(entries)) => entries,
+        Ok(None) => return,
+        Err(err) => {
+            eprintln!("{err:#}");
+            counts.failed += 1;
+            return;
+        }
+    };
+
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => {
+                eprintln!("Failed to read an entry in {}: {}", dir.display(), err);
+                counts.failed += 1;
+                continue;
+            }
+        };
+        let gid = match grammar_id(&entry) {
+            Ok(Some(gid)) => gid,
+            Ok(None) => continue,
+            Err(err) => {
+                eprintln!("Failed to inspect {}: {}", entry.path().display(), err);
+                counts.failed += 1;
+                continue;
+            }
+        };
+        if keep.contains(&gid) {
+            continue;
+        }
+        let path = entry.path();
+        match remove(&path) {
+            Ok(()) => {
+                println!("Removed {}", path.display());
+                counts.removed += 1;
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => {
+                eprintln!("Failed to remove {}: {}", path.display(), err);
+                counts.failed += 1;
+            }
+        }
+    }
+}
+
+/// Like [`Path::read_dir`], but returns `Ok(None)` if the directory does not exist.
+fn read_dir_if_exists(path: &Path) -> Result<Option<fs::ReadDir>> {
+    match path.read_dir() {
+        Ok(entries) => Ok(Some(entries)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err).with_context(|| format!("failed to read {}", path.display())),
+    }
 }
 
 // Returns the set of grammar configurations the user requests.

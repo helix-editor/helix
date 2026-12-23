@@ -10,7 +10,7 @@ def health_categories [] {
     return $completions
 }
 
-def grammar_categories [] { ["fetch", "build"] }
+def grammar_categories [] { ["fetch", "build", "gc"] }
 
 # A post-modern text editor.
 export extern hx [
@@ -18,7 +18,7 @@ export extern hx [
     --strict,                                   # Bail on error for commands that can fail
     --tutor,                                    # Loads the tutorial
     --health: string@health_categories,         # Checks for potential errors in editor setup
-    --grammar(-g): string@grammar_categories,   # Fetches or builds tree-sitter grammars listed in `languages.toml`
+    --grammar(-g): string@grammar_categories,   # Fetches, builds or removes unused tree-sitter grammars
     --config(-c): glob,                         # Specifies a file to use for configuration
     -v,                                         # Increases logging verbosity each use for up to 3 times
     --log: glob,                                # Specifies a file to use for logging

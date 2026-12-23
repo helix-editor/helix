@@ -30,7 +30,7 @@ _hx() {
 		_values 'language' $languages
 		;;
 	grammar)
-		_values 'action' fetch build
+		_values 'action' fetch build gc
 		;;
 	esac
 }

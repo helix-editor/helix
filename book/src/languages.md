@@ -307,4 +307,7 @@ use-grammars = { except = [ "yaml", "json" ] }
 
 When omitted, all grammars are fetched and built.
 
+`hx --grammar gc` removes compiled grammars and grammar sources that are not
+selected by your configuration from all runtime directories.
+
 [treesitter-language-injection]: https://tree-sitter.github.io/tree-sitter/3-syntax-highlighting.html#language-injection
