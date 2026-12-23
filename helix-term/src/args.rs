@@ -13,6 +13,7 @@ pub struct Args {
     pub load_tutor: bool,
     pub fetch_grammars: bool,
     pub build_grammars: bool,
+    pub clean_grammars: bool,
     pub strict: bool,
     pub split: Option<Layout>,
     pub verbosity: u64,
@@ -65,8 +66,11 @@ impl Args {
                 "-g" | "--grammar" => match argv.next().as_deref() {
                     Some("fetch") => args.fetch_grammars = true,
                     Some("build") => args.build_grammars = true,
+                    Some("gc") => args.clean_grammars = true,
                     _ => {
-                        anyhow::bail!("--grammar must be followed by either 'fetch' or 'build'")
+                        anyhow::bail!(
+                            "--grammar must be followed by either 'fetch', 'build' or 'gc'"
+                        )
                     }
                 },
                 "-c" | "--config" => match argv.next().as_deref() {
