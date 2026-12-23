@@ -29,6 +29,7 @@ set edit:completion:arg-completer[hx] = {|@args|
     if (has-value $grammar $args[-2]) {
       $candidate "fetch" "Fetch the tree-sitter grammars"
       $candidate "build" "Build the tree-sitter grammars"
+      $candidate "gc" "Remove unused tree-sitter grammars"
       return
     }
     # When we have --config, we need a file
@@ -48,7 +49,7 @@ set edit:completion:arg-completer[hx] = {|@args|
   $candidate "--version" "(Prints version information)"
   $candidate "--tutor" "(Loads the tutorial)"
   $candidate "--health" "(Checks for errors in editor setup)"
-  $candidate "--grammar" "(Fetch or build the tree-sitter grammars)"
+  $candidate "--grammar" "(Fetch, build or remove unused tree-sitter grammars)"
   $candidate "--vsplit" "(Splits all given files vertically)"
   $candidate "--hsplit" "(Splits all given files horizontally)"
   $candidate "--config" "(Specifies a file to use for configuration)"
