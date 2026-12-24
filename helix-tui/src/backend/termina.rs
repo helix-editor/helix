@@ -678,6 +678,9 @@ fn diff_modifiers(from: Modifier, to: Modifier) -> SgrModifiers {
     }
     if removed.contains(Modifier::DIM) {
         modifiers |= SgrModifiers::INTENSITY_NORMAL;
+        if to.contains(Modifier::BOLD) {
+            modifiers |= SgrModifiers::INTENSITY_BOLD
+        }
     }
     if removed.contains(Modifier::ITALIC) {
         modifiers |= SgrModifiers::NO_ITALIC;
@@ -719,4 +722,43 @@ fn diff_modifiers(from: Modifier, to: Modifier) -> SgrModifiers {
     }
 
     modifiers
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Applies the intensity part of an SGR sequence the way a terminal does. Termina writes
+    /// `22` (which clears both bold and dim) before `2` and `1`.
+    fn apply_intensity(mut state: Modifier, sgr: SgrModifiers) -> Modifier {
+        if sgr.contains(SgrModifiers::INTENSITY_NORMAL) {
+            state.remove(Modifier::BOLD | Modifier::DIM);
+        }
+        if sgr.contains(SgrModifiers::INTENSITY_DIM) {
+            state.insert(Modifier::DIM);
+        }
+        if sgr.contains(SgrModifiers::INTENSITY_BOLD) {
+            state.insert(Modifier::BOLD);
+        }
+        state
+    }
+
+    #[test]
+    fn diff_modifiers_bold_and_dim_transitions() {
+        let intensities = [
+            Modifier::empty(),
+            Modifier::BOLD,
+            Modifier::DIM,
+            Modifier::BOLD | Modifier::DIM,
+        ];
+        for from in intensities {
+            for to in intensities {
+                assert_eq!(
+                    apply_intensity(from, diff_modifiers(from, to)),
+                    to,
+                    "transition from {from:?} to {to:?}"
+                );
+            }
+        }
+    }
 }
