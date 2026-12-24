@@ -47,6 +47,11 @@ pub struct Prompt {
     pub doc_fn: DocFn,
     next_char_handler: Option<PromptCharHandler>,
     language: Option<(&'static str, Arc<ArcSwap<syntax::Loader>>)>,
+    /// Whether completions are recalculated automatically as the input changes.
+    /// When disabled, completions are only calculated when explicitly requested with Tab.
+    auto_completion: bool,
+    /// Whether the completion list has been opened on demand with Tab.
+    completion_open: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -103,6 +108,8 @@ impl Prompt {
             doc_fn: Box::new(|_| None),
             next_char_handler: None,
             language: None,
+            auto_completion: true,
+            completion_open: false,
         }
     }
 
@@ -156,7 +163,33 @@ impl Prompt {
 
     pub fn recalculate_completion(&mut self, editor: &Editor) {
         self.exit_selection();
+        if !self.should_show_completion() {
+            self.completion.clear();
+            return;
+        }
         self.completion = (self.completion_fn)(editor, &self.line);
+    }
+
+    /// Require the completion list to be opened explicitly with Tab instead of
+    /// being recalculated automatically as the input changes.
+    pub fn with_auto_completion(mut self, auto_completion: bool) -> Self {
+        self.auto_completion = auto_completion;
+        self
+    }
+
+    fn should_show_completion(&self) -> bool {
+        self.auto_completion || self.completion_open
+    }
+
+    /// Opens the completion list on demand when automatic completion is disabled.
+    /// Returns true if the list was opened by this call.
+    fn open_completion_on_demand(&mut self) -> bool {
+        if !self.auto_completion && !self.completion_open {
+            self.completion_open = true;
+            true
+        } else {
+            false
+        }
     }
 
     /// Compute the cursor position after applying movement
@@ -719,6 +752,10 @@ impl Component for Prompt {
                 }
             }
             key!(Tab) => {
+                if self.open_completion_on_demand() {
+                    self.recalculate_completion(cx.editor);
+                    return EventResult::Consumed(None);
+                }
                 self.change_completion_selection(CompletionDirection::Forward);
                 // if single completion candidate is a directory list content in completion
                 if self.completion.len() == 1 && self.line.ends_with(std::path::MAIN_SEPARATOR) {
@@ -796,5 +833,40 @@ impl Component for Prompt {
             Some(Position::new(area.y as usize + line, col)),
             editor.config().cursor_shape.from_mode(Mode::Insert),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_prompt(auto_completion: bool) -> Prompt {
+        Prompt::new(
+            ":".into(),
+            None,
+            |_: &Editor, _: &str| Vec::new(),
+            |_: &mut Context, _: &str, _: PromptEvent| {},
+        )
+        .with_auto_completion(auto_completion)
+    }
+
+    #[test]
+    fn completion_is_shown_automatically_by_default() {
+        let mut prompt = test_prompt(true);
+        assert!(prompt.should_show_completion());
+        assert!(!prompt.open_completion_on_demand());
+    }
+
+    #[test]
+    fn completion_can_be_opened_on_demand() {
+        let mut prompt = test_prompt(false);
+        assert!(!prompt.should_show_completion());
+
+        // First Tab opens the list without selecting an entry.
+        assert!(prompt.open_completion_on_demand());
+        assert!(prompt.should_show_completion());
+
+        // Further Tabs operate on the already open list.
+        assert!(!prompt.open_completion_on_demand());
     }
 }
