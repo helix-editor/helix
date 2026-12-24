@@ -1,0 +1,178 @@
+# Author : Knurl <3000809+campfireshuffle@users.noreply.github.com>
+# License: MIT
+# Knurl Poster Light, from https://github.com/knurl-theme/helix. Mid-century modernism for the working desk.
+
+# Code
+
+"attribute" = "meta"
+
+"type" = "type"
+"type.builtin" = "type-soft"
+"type.parameter" = { fg = "meta", modifiers = ["italic"] }
+"type.enum" = "type-soft"
+"type.enum.variant" = { fg = "number", modifiers = ["italic"] }
+
+"constructor" = "type"
+
+"constant" = { fg = "number", modifiers = ["italic"] }
+"constant.builtin" = "number"
+"constant.character" = "string"
+"constant.character.escape" = "number"
+"constant.numeric" = "number"
+
+"string" = "string"
+"string.regexp" = { fg = "string", modifiers = ["italic"] }
+"string.special.symbol" = { fg = "number", modifiers = ["italic"] }
+"string.special.url" = { fg = "link", underline = { style = "line" } }
+
+"comment" = { fg = "faint", modifiers = ["italic"] }
+
+"variable" = "text"
+"variable.builtin" = { fg = "keyword", modifiers = ["italic"] }
+"variable.parameter" = { fg = "text", modifiers = ["italic"] }
+"variable.other.member" = "member"
+
+"label" = "meta-soft"
+"punctuation" = "text"
+"operator" = "text"
+
+"keyword" = "keyword"
+"keyword.directive" = { fg = "function", modifiers = ["italic"] }
+
+"function" = "function"
+"function.method" = "function-soft"
+"function.macro" = { fg = "function", modifiers = ["italic"] }
+"function.special" = { fg = "function", modifiers = ["italic"] }
+
+"tag" = "keyword"
+"namespace" = "member-soft"
+"special" = "link"
+"embedded" = "text"
+
+"markup.heading" = { fg = "heading", modifiers = ["bold"] }
+"markup.heading.marker" = "quiet"
+"markup.list" = "quiet"
+"markup.list.checked" = "link"
+"markup.bold" = { fg = "heading", modifiers = ["bold"] }
+"markup.italic" = { fg = "heading", modifiers = ["italic"] }
+"markup.strikethrough" = { modifiers = ["crossed_out"] }
+"markup.link" = "link"
+"markup.link.url" = { fg = "link", underline = { style = "line" } }
+"markup.quote" = { fg = "quiet", modifiers = ["italic"] }
+"markup.raw" = "string"
+
+"diff.plus" = "green"
+"diff.minus" = "red"
+"diff.delta" = "blue"
+"diff.delta.moved" = "cyan"
+"diff.delta.conflict" = "orange"
+
+rainbow = ["keyword", "function", "member", "number", "meta", "type", "string"]
+
+# Interface
+
+"ui.background" = { fg = "text", bg = "editor" }
+"ui.background.separator" = "guide"
+"ui.window" = "guide"
+
+"ui.cursor" = { fg = "editor", bg = "gutter" }
+"ui.cursor.primary" = { fg = "editor", bg = "cursor" }
+"ui.cursor.match" = { fg = "link", bg = "picked", modifiers = ["bold"] }
+"ui.cursorline.primary" = { bg = "cursorline" }
+"ui.cursorline.secondary" = { bg = "cursorline" }
+"ui.cursorcolumn.primary" = { bg = "cursorline" }
+"ui.cursorcolumn.secondary" = { bg = "cursorline" }
+"ui.selection" = { bg = "selection-other" }
+"ui.selection.primary" = { bg = "selection" }
+"ui.highlight" = { bg = "picked" }
+"ui.highlight.frameline" = { bg = "paused" }
+"tabstop" = { bg = "picked" }
+
+"ui.linenr" = "gutter"
+"ui.linenr.selected" = "heading"
+"ui.debug.breakpoint" = "red"
+"ui.debug.active" = "yellow"
+
+"ui.statusline" = { fg = "text", bg = "chrome" }
+"ui.statusline.inactive" = { fg = "faint", bg = "chrome" }
+"ui.statusline.normal" = { fg = "heading", bg = "mode" }
+"ui.statusline.insert" = { fg = "on-fill", bg = "fill" }
+"ui.statusline.select" = { fg = "heading", bg = "selection" }
+"ui.statusline.separator" = "guide-active"
+
+"ui.bufferline" = { fg = "quiet", bg = "chrome" }
+"ui.bufferline.active" = { fg = "heading", bg = "editor" }
+"ui.bufferline.background" = { bg = "chrome" }
+
+"ui.popup" = { fg = "text", bg = "popup" }
+"ui.help" = { fg = "text", bg = "popup" }
+"ui.menu" = { fg = "text", bg = "popup" }
+"ui.menu.selected" = { fg = "heading", bg = "picked" }
+"ui.menu.scroll" = { fg = "guide-active", bg = "popup" }
+
+"ui.picker.header" = "quiet"
+"ui.picker.header.column.active" = { fg = "heading", modifiers = ["bold"] }
+
+"ui.text" = "text"
+"ui.text.focus" = { fg = "heading", bg = "picked" }
+"ui.text.inactive" = "faint"
+"ui.text.directory" = "link"
+"ui.text.symlink" = { fg = "link", modifiers = ["italic"] }
+
+"ui.virtual.ruler" = { bg = "hover" }
+"ui.virtual.whitespace" = "guide-active"
+"ui.virtual.indent-guide" = "guide"
+"ui.virtual.inlay-hint" = "faint"
+"ui.virtual.wrap" = "guide-active"
+"ui.virtual.jump-label" = { fg = "on-fill", bg = "fill", modifiers = ["bold"] }
+
+"error" = "red"
+"warning" = "yellow"
+"info" = "blue"
+"hint" = "faint"
+"diagnostic.error" = { underline = { color = "red", style = "curl" } }
+"diagnostic.warning" = { underline = { color = "yellow", style = "curl" } }
+"diagnostic.info" = { underline = { color = "blue", style = "curl" } }
+"diagnostic.hint" = { underline = { color = "faint", style = "curl" } }
+"diagnostic.unnecessary" = "faint"
+"diagnostic.deprecated" = { modifiers = ["crossed_out"] }
+
+[palette]
+text = "#3d3d3d"
+heading = "#272727"
+quiet = "#666666"
+faint = "#636363"
+gutter = "#747474"
+guide = "#e1e1e1"
+guide-active = "#b4b4b4"
+editor = "#ffffff"
+chrome = "#f5f5f5"
+popup = "#eeeeee"
+picked = "#e1e1e1"
+mode = "#d4d4d4"
+hover = "#eeeeee"
+cursorline = "#f6f6f6"
+selection = "#f3dacd"
+selection-other = "#f8e9e1"
+cursor = "#d05a00"
+fill = "#ca5000"
+on-fill = "#ffffff"
+link = "#9d1c00"
+keyword = "#9d1c00"
+string = "#1c5fc4"
+number = "#ac3373"
+type = "#7f5d00"
+type-soft = "#5d4920"
+member = "#016f63"
+member-soft = "#00574d"
+function = "#7c48b8"
+function-soft = "#5a3f7d"
+meta = "#00731b"
+meta-soft = "#245728"
+red = "#cd1526"
+orange = "#aa4900"
+yellow = "#8c6c00"
+green = "#15761f"
+cyan = "#007d87"
+blue = "#0063c9"
+paused = "#e8e2cc"
