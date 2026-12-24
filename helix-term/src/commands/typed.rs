@@ -4180,6 +4180,9 @@ pub(super) fn execute_command(
 pub(super) fn command_mode(cx: &mut Context) {
     // Keep the register selected before `:` (as in `"a:yank-join`) for the typed command.
     let register = cx.register;
+    let config = cx.editor.config();
+    let prompt_auto_completion = config.prompt_auto_completion;
+    let prompt_doc = config.prompt_doc;
     let mut prompt = Prompt::new(
         ":".into(),
         Some(':'),
@@ -4192,8 +4195,11 @@ pub(super) fn command_mode(cx: &mut Context) {
                 cx.editor.set_error(err.to_string());
             }
         },
-    );
-    prompt.doc_fn = Box::new(command_line_doc);
+    )
+    .with_auto_completion(prompt_auto_completion);
+    if prompt_doc {
+        prompt.doc_fn = Box::new(command_line_doc);
+    }
 
     // Calculate initial completion
     prompt.recalculate_completion(cx.editor);

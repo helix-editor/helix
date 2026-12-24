@@ -321,6 +321,12 @@ pub struct Config {
     pub auto_pairs: AutoPairConfig,
     /// Automatic auto-completion, automatically pop up without user trigger. Defaults to true.
     pub auto_completion: bool,
+    /// Enable automatic pop up of the completion list in the command prompt.
+    /// When disabled, the list is only shown on demand (by pressing Tab).
+    /// Defaults to true.
+    pub prompt_auto_completion: bool,
+    /// Display the documentation popup in the command prompt. Defaults to true.
+    pub prompt_doc: bool,
     /// Enable filepath completion.
     /// Show files and directories if an existing path at the cursor was recognized,
     /// either absolute or relative to the current opened document or current working directory (if the buffer is not yet saved).
@@ -1167,6 +1173,8 @@ impl Default for Config {
             middle_click_paste: true,
             auto_pairs: AutoPairConfig::default(),
             auto_completion: true,
+            prompt_auto_completion: true,
+            prompt_doc: true,
             path_completion: true,
             word_completion: WordCompletion::default(),
             auto_format: true,
@@ -2649,5 +2657,40 @@ impl CursorCache {
 
     pub fn reset(&self) {
         self.0.set(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_config_defaults_to_enabled() {
+        let config = Config::default();
+        assert!(config.prompt_auto_completion);
+        assert!(config.prompt_doc);
+    }
+
+    #[test]
+    fn prompt_config_can_be_disabled() {
+        let config: Config = toml::from_str(
+            r#"
+            prompt-auto-completion = false
+            prompt-doc = false
+            "#,
+        )
+        .unwrap();
+        assert!(!config.prompt_auto_completion);
+        assert!(!config.prompt_doc);
+
+        let config: Config = toml::from_str(
+            r#"
+            prompt-auto-completion = true
+            prompt-doc = true
+            "#,
+        )
+        .unwrap();
+        assert!(config.prompt_auto_completion);
+        assert!(config.prompt_doc);
     }
 }
