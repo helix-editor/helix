@@ -63,7 +63,7 @@
 "ui.menu" = { fg = "fg", bg = "bg2" }
 "ui.menu.selected" = { fg = "bg0", bg = "bg-yellow" }
 "ui.selection" = { bg = "yellow", modifiers = [ "dim" ] }
-"ui.selection.prime" = { underline.style = "line" }
+"ui.selection.primary" = { bg = "yellow", modifiers = [ "dim" ], underline.style = "line" }
 "ui.virtual.inlay-hint" = { fg = "grey2", modifiers = ["italic"] }
 "ui.virtual.jump-label" = { fg = "nasty-red", modifiers = ["bold"] }
 "ui.virtual.ruler" = { bg = "bg1" } 
