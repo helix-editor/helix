@@ -1,0 +1,67 @@
+/// A service and its typed failure.
+service Clock {
+//             ^ 4 eof
+    fn now() -> u64 fails {
+        ReadError,
+    };
+}
+
+enum ReadError {
+    Offline,
+}
+
+struct Box<T> {
+    value: T,
+}
+
+fn read<
+    T,
+>(
+    input: T,
+) -> T needs {
+    Clock,
+} fails ReadError {
+//                 ^ 4 eof
+    if true {
+        let samples = [
+            1,
+            2,
+        ]
+        let boxed = Box<T> {
+            value: input,
+        }
+        return convert::<
+            T,
+        >(
+            boxed.value,
+        )
+//       ^ 8
+    }
+    return try {
+        convert(input)
+    } catch {
+        .Offline => input,
+    }
+}
+
+layer FixedClock: Clock {
+    fn now() -> u64 = 0
+}
+
+fn use_clock() -> u64 {
+    provide {
+        FixedClock,
+    } {
+        return Clock.now()
+    }
+}
+
+fn choose(value: ReadError) -> u64 {
+    let banner = """
+  clock unavailable
+       retry later
+    """
+    return match value {
+        .Offline => 0,
+    }
+}

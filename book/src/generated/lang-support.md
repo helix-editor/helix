@@ -16,6 +16,7 @@
 | bicep | ✓ |  |  |  |  | `bicep-langserver` |
 | bitbake | ✓ |  |  |  |  | `bitbake-language-server` |
 | blade | ✓ | ✓ |  |  | ✓ |  |
+| blood | ✓ |  | ✓ |  |  | `blood` |
 | blueprint | ✓ |  |  |  |  | `blueprint-compiler` |
 | bovex |  |  |  |  |  |  |
 | c | ✓ | ✓ | ✓ | ✓ | ✓ | `clangd` |
