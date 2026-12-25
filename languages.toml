@@ -52,6 +52,7 @@ elvish = { command = "elvish", args = ["-lsp"] }
 erlang-ls = { command = "erlang_ls" }
 expert = { command = "expert", args = ["--stdio"] }
 fennel-ls = { command = "fennel-ls" }
+fid = { command = "fid", args = ["lsp"] }
 fish-lsp = { command = "fish-lsp", args = ["start"] }
 forc = { command = "forc", args = ["lsp"] }
 forth-lsp = { command = "forth-lsp" }
@@ -517,6 +518,19 @@ indent = { tab-width = 2, unit = "  " }
 [[grammar]]
 name = "fennel"
 source = { git = "https://github.com/alexmozaidze/tree-sitter-fennel", rev = "3f0f6b24d599e92460b969aabc4f4c5a914d15a0" }
+
+[[language]]
+name = "fides"
+scope = "source.fides"
+file-types = ["fd"]
+roots = ["ark.toml", ".git"]
+comment-token = "//"
+indent = { tab-width = 4, unit = "    " }
+language-servers = ["fid"]
+
+[[grammar]]
+name = "fides"
+source = { git = "https://github.com/pledgeandgrow/fid", rev = "14cb274ffbe3073676d45e0a260e38b9f4958455", subpath = "editors/tree-sitter-fides" }
 
 [[language]]
 name = "fish"
