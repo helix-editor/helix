@@ -37,6 +37,7 @@
 "ui.cursorline.secondary" = { bg = "dark_blue", underline = { color = "white", style = "line" } }
 "ui.selection" = { fg = "dark_blue", bg = "white" }
 "ui.selection.primary" = { fg = "deep_blue", bg = "white" }
+"ui.highlight" = { bg = "deep_blue" }
 
 "ui.menu" = { fg = "white", bg = "deep_blue" }
 "ui.menu.selected" = { fg = "orange", underline = { style = "line" } }
