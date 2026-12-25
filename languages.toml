@@ -19,6 +19,7 @@ beancount-language-server = { command = "beancount-language-server" }
 bicep-langserver = { command = "bicep-langserver" }
 biome-lsp-proxy = { command = "biome", args = ["lsp-proxy"] }
 bitbake-language-server = { command = "bitbake-language-server" }
+blood = { command = "blood", args = "lsp" }
 buck2 = { command = "buck2", args = ["lsp"] }
 buf = { command = "buf", args = ["lsp", "serve", "--timeout", "0"] }
 c3-lsp = { command = "c3-lsp" }
@@ -337,6 +338,21 @@ command = "moonbit-lsp"
 
 [language-server.millet]
 command = "millet-ls"
+
+[[language]]
+name = "blood"
+scope = "source.blood"
+injection-regex = "blood"
+file-types = ["blood"]
+roots = ["workspace.blood", "package.blood"]
+auto-format = false
+comment-tokens = ["//", "///"]
+language-servers = ["blood"]
+indent = { tab-width = 4, unit = "    " }
+
+[[grammar]]
+name = "blood"
+source = { git = "https://github.com/anomalyco/tree-sitter-blood", rev = "53868306130cb4039580b2d12bf9d57684f93ab8"}
 
 [[language]]
 name = "rust"

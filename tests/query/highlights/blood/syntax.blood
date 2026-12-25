@@ -1,0 +1,104 @@
+#!/usr/bin/env blood
+namespace fixtures.syntax
+//        ^^^^^^^^ namespace
+
+/// A typed effect.
+//^^^^^^^^^^^^^^^^^ comment.line.documentation
+service Clock {
+//^^^^^ keyword.storage.type
+//      ^^^^^ type
+    fn now() -> u64;
+//  ^^ keyword.function
+//     ^^^ function
+//              ^^^ type.builtin
+}
+
+enum ReadError {
+//   ^^^^^^^^^ type.enum
+    Offline,
+//  ^^^^^^^ type.enum.variant
+}
+
+struct Box<T> {
+//     ^^^ type
+//        ^ punctuation.bracket
+//         ^ type.parameter
+    value: T,
+//  ^^^^^ variable.other.member
+//         ^ type
+}
+
+const LIMIT: u64 = 0x10
+//    ^^^^^ constant
+//                 ^^^^ constant.numeric
+
+@trace
+// ^^^^ attribute
+pub fn read<T>(view input: T) -> T needs {Clock} fails ReadError {
+//^ keyword.storage.modifier
+//     ^^^^ function
+//             ^^^^ keyword.storage.modifier
+//                  ^^^^^ variable.parameter
+//                                ^^^^^ keyword.control
+//                                        ^^^^^ type
+//                                              ^^^^^ keyword.control
+//                                                    ^^^^^^^^^ type
+    // `scope` is contextual.
+//  ^^ comment.line
+    let scope = false
+//      ^^^^^ variable
+//              ^^^^^ constant.builtin.boolean
+    let boxed = Box<T> { value: input }
+//              ^^^ constructor
+//                      ^^^^^ variable.other.member
+    let r#type = (boxed).value
+//      ^^^^^^ variable
+//                       ^^^^^ variable.other.member
+    let greeting = "input $input ${r#type} \n $$"
+//                 ^^^^^^ string
+//                        ^^^^^^ embedded
+//                               ^^ embedded
+//                                 ^^^^^^ variable
+//                                       ^ punctuation.special
+//                                         ^^ constant.character.escape
+//                                            ^^ constant.character.escape
+    let letter = 'x'
+//               ^^^ constant.character
+    let bytes = b"abc"
+//              ^^^^^^ string
+    let raw = r"raw"
+//            ^^^^^^ string
+    let cstr = c"abc"
+//             ^^^^^^ string
+    if scope {
+//  ^^ keyword.control.conditional
+        fail .Offline
+//      ^^^^ keyword.control.exception
+//            ^^^^^^^ type.enum.variant
+    } else {
+        return convert::<T>(r#type)
+//      ^^^^^^ keyword.control.return
+//             ^^^^^^^ function
+//                      ^ punctuation.bracket
+    }
+}
+
+fn use_clock(clock: Clock) -> u64 fails {ReadError} {
+//                                       ^^^^^^^^^ type
+    let first = clock.now()
+//                    ^^^ function.method
+    let second = (clock).r#type::<u64>()
+//                       ^^^^^^ function.method
+    return try first catch {
+//         ^^^ keyword.control.exception
+//                   ^^^^^ keyword.control.exception
+        .Offline => second,
+    }
+}
+
+fn compare(a: u64, b: u64) -> bool = a > b
+//                                    ^ operator
+fn vector(xs: simd<u64, 4>) -> buf<u8>;
+//            ^^^^ type.builtin
+//                      ^ constant.numeric
+//                             ^^^ type.builtin
