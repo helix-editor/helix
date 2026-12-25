@@ -78,6 +78,7 @@
 | esdl | ✓ |  |  |  |  |  |
 | fennel | ✓ |  |  |  | ✓ | `fennel-ls` |
 | fga | ✓ | ✓ | ✓ |  |  |  |
+| fides | ✓ |  | ✓ |  |  | `fid` |
 | fidl | ✓ |  |  |  |  |  |
 | fish | ✓ | ✓ | ✓ |  |  | `fish-lsp` |
 | flatbuffers | ✓ |  |  |  |  |  |
