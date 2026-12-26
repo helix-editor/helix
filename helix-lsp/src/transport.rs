@@ -364,7 +364,9 @@ impl Transport {
             {
                 Ok(_) => {}
                 Err(err) => {
-                    error!("{} err: <- {err:?}", transport.name);
+                    if !matches!(err, Error::StreamClosed) {
+                        error!("{} err: <- {err:?}", transport.name);
+                    }
                     break;
                 }
             }
