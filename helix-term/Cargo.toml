@@ -84,6 +84,7 @@ same-file = "1.0.1"
 toml.workspace = true
 
 serde_json = "1.0"
+tempfile.workspace = true
 serde = { version = "1.0", features = ["derive"] }
 
 dashmap = "6.2"
@@ -103,4 +104,3 @@ helix-loader = { path = "../helix-loader" }
 [dev-dependencies]
 smallvec = "1.15"
 indoc = "2.0.6"
-tempfile.workspace = true

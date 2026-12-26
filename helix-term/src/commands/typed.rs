@@ -1,3 +1,5 @@
+mod session;
+
 use std::fmt::Write;
 use std::io::BufReader;
 use std::ops::{self, Deref};
@@ -3070,6 +3072,28 @@ pub const TYPABLE_COMMAND_LIST: &[TypableCommand] = &[
         completer: CommandCompleter::all(completers::filename),
         signature: Signature {
             positionals: (1, None),
+            ..Signature::DEFAULT
+        },
+    },
+    TypableCommand {
+        name: "session-write",
+        aliases: &[],
+        doc: "Save the open files and cursor positions under a session name.",
+        fun: session::write,
+        completer: CommandCompleter::none(),
+        signature: Signature {
+            positionals: (1, Some(1)),
+            ..Signature::DEFAULT
+        },
+    },
+    TypableCommand {
+        name: "session-read",
+        aliases: &[],
+        doc: "Reopen the files in a named session without closing other buffers.",
+        fun: session::read,
+        completer: CommandCompleter::positional(&[session::complete]),
+        signature: Signature {
+            positionals: (1, Some(1)),
             ..Signature::DEFAULT
         },
     },
