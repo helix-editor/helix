@@ -6397,6 +6397,7 @@ static SURROUND_HELP_TEXT: [(&str, &str); 6] = [
 ];
 
 fn surround_add(cx: &mut Context) {
+    let count = cx.count();
     cx.on_next_key(move |cx, event| {
         cx.editor.autoinfo = None;
         let (view, doc) = current!(cx.editor);
@@ -6405,16 +6406,18 @@ fn surround_add(cx: &mut Context) {
             Some(ch) => {
                 let (o, c) = match_brackets::get_pair(ch);
                 let mut open = Tendril::new();
-                open.push(o);
                 let mut close = Tendril::new();
-                close.push(c);
-                (open, close, 2)
+                for _ in 0..count {
+                    open.push(o);
+                    close.push(c);
+                }
+                (open, close, 2 * count)
             }
-            None if event.code == KeyCode::Enter => (
-                doc.line_ending.as_str().into(),
-                doc.line_ending.as_str().into(),
-                2 * doc.line_ending.len_chars(),
-            ),
+            None if event.code == KeyCode::Enter => {
+                let line_ending = doc.line_ending.as_str().repeat(count);
+                let surround_len = 2 * count * doc.line_ending.len_chars();
+                (line_ending.clone().into(), line_ending.into(), surround_len)
+            }
             None => return,
         };
 

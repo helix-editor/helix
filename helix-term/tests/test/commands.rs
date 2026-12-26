@@ -933,6 +933,17 @@ async fn test_read_file() -> anyhow::Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn surround_add_count() -> anyhow::Result<()> {
+    test(("#[foo|]#", "ms\"", "#[\"foo\"|]#")).await?;
+    test(("#[foo|]#", "3ms\"", "#[\"\"\"foo\"\"\"|]#")).await?;
+    test(("#[foo|]#", "3ms(", "#[(((foo)))|]#")).await?;
+    test(("#[a|]# #(b|)#", "2ms(", "#[((a))|]# #(((b))|)#")).await?;
+    test(("#[foo|]#bar", "2ms<ret>", "#[\n\nfoo\n\n|]#bar")).await?;
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn surround_delete() -> anyhow::Result<()> {
     // Test `surround_delete` when head < anchor
     test(("(#[|  ]#)", "mdm", "#[|  ]#")).await?;
