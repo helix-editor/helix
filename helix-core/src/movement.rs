@@ -295,17 +295,17 @@ pub fn move_prev_paragraph(
     }
 
     let head = slice.line_to_char(line);
-    let anchor = if behavior == Movement::Move {
+    if behavior == Movement::Move {
         // exclude first character after paragraph boundary
-        if prev_empty_to_line && first_char {
+        let anchor = if prev_empty_to_line && first_char {
             range.cursor(slice)
         } else {
             range.head
-        }
+        };
+        Range::new(anchor, head)
     } else {
-        range.put_cursor(slice, head, true).anchor
-    };
-    Range::new(anchor, head)
+        range.put_cursor(slice, head, true)
+    }
 }
 
 pub fn move_next_paragraph(
@@ -2094,6 +2094,8 @@ mod test {
                 "#[|one\n\ntwo\n\n]#three\n\n",
                 "#[|one\n\ntwo\n\n]#three\n\n",
             ),
+            ("one\n\n#[two\n|]#three\n\n", "one\n\n#[t|]#wo\nthree\n\n"),
+            ("#[one\n\ntwo\n|]#three\n\n", "#[one\n\nt|]#wo\nthree\n\n"),
         ];
 
         for (before, expected) in tests {
