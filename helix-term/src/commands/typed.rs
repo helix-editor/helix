@@ -387,14 +387,8 @@ fn write_impl(
     let doc_id = doc.id();
     let view_id = view.id;
 
-    if doc.trim_trailing_whitespace() {
-        trim_trailing_whitespace(doc, view_id);
-    }
-    if config.trim_final_newlines {
-        trim_final_newlines(doc, view_id);
-    }
-    if doc.insert_final_newline() {
-        insert_final_newline(doc, view_id);
+    if options.auto_format {
+        format_whitespace(doc, view_id);
     }
 
     // Save an undo checkpoint for any outstanding changes.
@@ -456,6 +450,18 @@ fn write_impl(
     }
 
     Ok(())
+}
+
+fn format_whitespace(doc: &mut Document, view_id: ViewId) {
+    if doc.trim_trailing_whitespace() {
+        trim_trailing_whitespace(doc, view_id);
+    }
+    if doc.config.load().trim_final_newlines {
+        trim_final_newlines(doc, view_id);
+    }
+    if doc.insert_final_newline() {
+        insert_final_newline(doc, view_id);
+    }
 }
 
 /// Trim all whitespace preceding line-endings in a document.
@@ -847,6 +853,7 @@ pub(super) fn buffers_remaining_impl(editor: &mut Editor) -> anyhow::Result<()> 
 pub struct WriteAllOptions {
     pub force: bool,
     pub write_scratch: bool,
+    pub format_whitespace: bool,
     pub auto_format: bool,
     pub code_actions: bool,
 }
@@ -886,14 +893,8 @@ pub fn write_all_impl(
         let doc = doc_mut!(cx.editor, &doc_id);
         let view = view_mut!(cx.editor, target_view);
 
-        if doc.trim_trailing_whitespace() {
-            trim_trailing_whitespace(doc, target_view);
-        }
-        if config.trim_final_newlines {
-            trim_final_newlines(doc, target_view);
-        }
-        if doc.insert_final_newline() {
-            insert_final_newline(doc, target_view);
+        if options.format_whitespace {
+            format_whitespace(doc, target_view);
         }
 
         // Save an undo checkpoint for any outstanding changes.
@@ -966,6 +967,7 @@ fn write_all(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> an
         WriteAllOptions {
             force: false,
             write_scratch: true,
+            format_whitespace: !args.has_flag(WRITE_NO_FORMAT_FLAG.name),
             auto_format: !args.has_flag(WRITE_NO_FORMAT_FLAG.name),
             code_actions: !args.has_flag(WRITE_NO_CODE_ACTIONS_FLAG.name),
         },
@@ -986,6 +988,7 @@ fn force_write_all(
         WriteAllOptions {
             force: true,
             write_scratch: true,
+            format_whitespace: !args.has_flag(WRITE_NO_FORMAT_FLAG.name),
             auto_format: !args.has_flag(WRITE_NO_FORMAT_FLAG.name),
             code_actions: !args.has_flag(WRITE_NO_CODE_ACTIONS_FLAG.name),
         },
@@ -1005,6 +1008,7 @@ fn write_all_quit(
         WriteAllOptions {
             force: false,
             write_scratch: true,
+            format_whitespace: !args.has_flag(WRITE_NO_FORMAT_FLAG.name),
             auto_format: !args.has_flag(WRITE_NO_FORMAT_FLAG.name),
             code_actions: !args.has_flag(WRITE_NO_CODE_ACTIONS_FLAG.name),
         },
@@ -1025,6 +1029,7 @@ fn force_write_all_quit(
         WriteAllOptions {
             force: true,
             write_scratch: true,
+            format_whitespace: !args.has_flag(WRITE_NO_FORMAT_FLAG.name),
             auto_format: !args.has_flag(WRITE_NO_FORMAT_FLAG.name),
             code_actions: !args.has_flag(WRITE_NO_CODE_ACTIONS_FLAG.name),
         },

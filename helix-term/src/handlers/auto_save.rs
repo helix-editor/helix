@@ -91,6 +91,7 @@ fn request_auto_save(editor: &mut Editor) {
         force: false,
         write_scratch: false,
         auto_format: false,
+        format_whitespace: true,
         code_actions: false,
     };
 

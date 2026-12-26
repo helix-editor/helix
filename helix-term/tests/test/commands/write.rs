@@ -651,6 +651,36 @@ async fn test_write_unmappable_char_fails() -> anyhow::Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn test_write_no_format_preserves_whitespace() -> anyhow::Result<()> {
+    for (keys, expected) in [
+        (":w --no-format<ret>", "foo  \n\n"),
+        (":wa --no-format<ret>", "foo  "),
+    ] {
+        let text = LineFeedHandling::Native.apply(expected);
+        let mut file = tempfile::NamedTempFile::new()?;
+        let mut app = helpers::AppBuilder::new()
+            .with_config(Config {
+                editor: helix_view::editor::Config {
+                    trim_trailing_whitespace: true,
+                    trim_final_newlines: true,
+                    insert_final_newline: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .with_file(file.path(), None)
+            .with_input_text(format!("#[|]#{text}"))
+            .build()?;
+
+        test_key_sequence(&mut app, Some(keys), None, false).await?;
+
+        helpers::assert_file_has_content(&mut file, &text)?;
+    }
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_write_trim_trailing_whitespace() -> anyhow::Result<()> {
     let mut file = tempfile::NamedTempFile::new()?;
     let mut app = helpers::AppBuilder::new()
