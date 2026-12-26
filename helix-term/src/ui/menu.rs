@@ -241,6 +241,13 @@ impl<T: Item + 'static> Component for Menu<T> {
             _ => return EventResult::Ignored(None),
         };
 
+        // Menus closing on any other key take no text input, so j/k are free.
+        let event = match event {
+            key!('j') if self.auto_close => key!(Down),
+            key!('k') if self.auto_close => key!(Up),
+            _ => event,
+        };
+
         let close_fn: Option<Callback> = Some(Box::new(|compositor: &mut Compositor, _| {
             // remove the layer
             compositor.pop();
