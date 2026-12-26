@@ -8,7 +8,7 @@ use helix_core::text_annotations::TextAnnotations;
 use helix_core::{visual_offset_from_block, Position, RopeSlice};
 use helix_stdx::rope::RopeSliceExt;
 use helix_view::editor::{WhitespaceConfig, WhitespaceRenderValue};
-use helix_view::graphics::Rect;
+use helix_view::graphics::{Modifier, Rect};
 use helix_view::theme::Style;
 use helix_view::view::ViewPosition;
 use helix_view::{Document, Theme};
@@ -260,11 +260,14 @@ impl<'a> TextRenderer<'a> {
             starting_indent: offset.col / indent_width as usize
                 + !offset.col.is_multiple_of(indent_width as usize) as usize
                 + editor_config.indent_guides.skip_levels as usize,
-            indent_guide_style: text_style.patch(
-                theme
-                    .try_get("ui.virtual.indent-guide")
-                    .unwrap_or_else(|| theme.get("ui.virtual.whitespace")),
-            ),
+            indent_guide_style: Style::default()
+                .remove_modifier(Modifier::all())
+                .patch(text_style)
+                .patch(
+                    theme
+                        .try_get("ui.virtual.indent-guide")
+                        .unwrap_or_else(|| theme.get("ui.virtual.whitespace")),
+                ),
             text_style,
             draw_indent_guides: editor_config.indent_guides.render,
             viewport,
@@ -579,5 +582,80 @@ impl<'t> OverlayHighlighter<'t> {
             acc.patch(self.theme.highlight(highlight))
         });
         self.update_pos();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use arc_swap::ArcSwap;
+    use helix_core::Rope;
+    use helix_view::editor::Config;
+    use helix_view::graphics::Color;
+
+    use super::*;
+
+    fn test_doc() -> Document {
+        let mut config = Config::default();
+        config.indent_guides.render = true;
+        Document::from(
+            Rope::from("    x\n"),
+            None,
+            Arc::new(ArcSwap::from_pointee(config)),
+            Arc::new(ArcSwap::from_pointee(
+                helix_core::syntax::Loader::new(helix_core::syntax::config::Configuration {
+                    language: Vec::new(),
+                    language_server: Default::default(),
+                })
+                .unwrap(),
+            )),
+        )
+    }
+
+    #[test]
+    fn draw_indent_guides_resets_underlying_modifiers() {
+        let area = Rect::new(0, 0, 10, 1);
+        let mut surface = Surface::empty(area);
+        let comment_style = Style::default()
+            .fg(Color::Magenta)
+            .add_modifier(Modifier::ITALIC | Modifier::SLOW_BLINK | Modifier::BOLD);
+        surface.set_string(0, 0, "        x", comment_style);
+
+        let theme = Theme::from(toml::Value::Table(toml::toml! {
+            "ui.text" = { fg = "white" }
+            "ui.virtual.indent-guide" = { fg = "gray" }
+        }));
+        let doc = test_doc();
+        let mut renderer = TextRenderer::new(&mut surface, &doc, &theme, Position::default(), area);
+        renderer.draw_indent_guides(8, 0);
+
+        assert_eq!(surface[(0, 0)].symbol.as_str(), "│");
+        assert_eq!(surface[(0, 0)].modifier, Modifier::empty());
+        assert_eq!(surface[(4, 0)].symbol.as_str(), "│");
+        assert_eq!(surface[(4, 0)].modifier, Modifier::empty());
+    }
+
+    #[test]
+    fn draw_indent_guides_keeps_explicit_guide_modifiers() {
+        let area = Rect::new(0, 0, 6, 1);
+        let mut surface = Surface::empty(area);
+        surface.set_string(
+            0,
+            0,
+            "    x",
+            Style::default().add_modifier(Modifier::ITALIC | Modifier::SLOW_BLINK),
+        );
+
+        let theme = Theme::from(toml::Value::Table(toml::toml! {
+            "ui.text" = { fg = "white" }
+            "ui.virtual.indent-guide" = { fg = "gray", modifiers = ["dim"] }
+        }));
+        let doc = test_doc();
+        let mut renderer = TextRenderer::new(&mut surface, &doc, &theme, Position::default(), area);
+        renderer.draw_indent_guides(4, 0);
+
+        assert_eq!(surface[(0, 0)].symbol.as_str(), "│");
+        assert_eq!(surface[(0, 0)].modifier, Modifier::DIM);
     }
 }
