@@ -7137,17 +7137,49 @@ fn jump_to_word(cx: &mut Context, behaviour: Movement) {
     }
 
     let jump_label_limit = alphabet.len() * alphabet.len();
+    let words = {
+        let (view, doc) = current_ref!(cx.editor);
+        let text = doc.text().slice(..);
+        let view_offset = doc.view_offset(view.id);
+
+        // This is not necessarily exact if there is virtual text like soft wrap.
+        // It's ok though because the extra jump labels will not be rendered.
+        let start = text.line_to_char(text.char_to_line(view_offset.anchor));
+        let end = text.line_to_char(view.estimate_last_doc_line(doc) + 1);
+
+        let viewport = view.inner_area(doc);
+        let text_fmt = doc.text_format(viewport.width, None);
+        let annotations = view.text_annotations(doc, None);
+        let horizontal_bounds = (!text_fmt.soft_wrap).then_some((
+            view_offset.horizontal_offset,
+            view_offset.horizontal_offset + viewport.width as usize,
+            &text_fmt,
+            &annotations,
+        ));
+
+        let primary_selection = doc.selection(view.id).primary();
+        let cursor = primary_selection.cursor(text);
+        collect_jump_words(
+            text,
+            start,
+            end,
+            cursor,
+            jump_label_limit,
+            horizontal_bounds,
+        )
+    };
+    jump_to_label(cx, words, behaviour)
+}
+
+fn collect_jump_words(
+    text: RopeSlice,
+    start: usize,
+    end: usize,
+    cursor: usize,
+    jump_label_limit: usize,
+    horizontal_bounds: Option<(usize, usize, &TextFormat, &TextAnnotations)>,
+) -> Vec<Range> {
     let mut words = Vec::with_capacity(jump_label_limit);
-    let (view, doc) = current_ref!(cx.editor);
-    let text = doc.text().slice(..);
-
-    // This is not necessarily exact if there is virtual text like soft wrap.
-    // It's ok though because the extra jump labels will not be rendered.
-    let start = text.line_to_char(text.char_to_line(doc.view_offset(view.id).anchor));
-    let end = text.line_to_char(view.estimate_last_doc_line(doc) + 1);
-
-    let primary_selection = doc.selection(view.id).primary();
-    let cursor = primary_selection.cursor(text);
     let mut cursor_fwd = Range::point(cursor);
     let mut cursor_rev = Range::point(cursor);
     if text.get_char(cursor).is_some_and(|c| !c.is_whitespace()) {
@@ -7161,6 +7193,19 @@ fn jump_to_word(cx: &mut Context, behaviour: Movement) {
             cursor_rev = cursor_word_start;
         }
     }
+    let word_col_bounds = |word_start: usize| {
+        horizontal_bounds.map(|(h_offset, max_col, text_fmt, annotations)| {
+            let col = visual_offset_from_block(text, word_start, word_start, text_fmt, annotations)
+                .0
+                .col;
+            let second_pos = next_grapheme_boundary(text, word_start);
+            let second_col =
+                visual_offset_from_block(text, second_pos, second_pos, text_fmt, annotations)
+                    .0
+                    .col;
+            (h_offset, max_col, col, second_col)
+        })
+    };
     'outer: loop {
         let mut changed = false;
         while cursor_fwd.head < end {
@@ -7179,12 +7224,33 @@ fn jump_to_word(cx: &mut Context, behaviour: Movement) {
             if !add_label {
                 continue;
             }
-            changed = true;
             // skip any leading whitespace
             cursor_fwd.anchor += text
                 .chars_at(cursor_fwd.anchor)
                 .take_while(|&c| !char_is_word(c))
                 .count();
+            let word_start = cursor_fwd.from();
+            if word_start >= end {
+                break;
+            }
+            if let Some((h_offset, max_col, col, second_col)) = word_col_bounds(word_start) {
+                if second_col >= max_col {
+                    // Past the right edge of the viewport; jump straight to the next line.
+                    let line = text.char_to_line(word_start);
+                    if line + 1 < text.len_lines() {
+                        let next_line_start = text.line_to_char(line + 1);
+                        if next_line_start < end {
+                            cursor_fwd = Range::point(next_line_start);
+                            continue;
+                        }
+                    }
+                    break;
+                }
+                if col < h_offset {
+                    continue;
+                }
+            }
+            changed = true;
             words.push(cursor_fwd);
             if words.len() == jump_label_limit {
                 break 'outer;
@@ -7207,12 +7273,33 @@ fn jump_to_word(cx: &mut Context, behaviour: Movement) {
             if !add_label {
                 continue;
             }
-            changed = true;
             cursor_rev.anchor -= text
                 .chars_at(cursor_rev.anchor)
                 .reversed()
                 .take_while(|&c| !char_is_word(c))
                 .count();
+            let word_start = cursor_rev.from();
+            if word_start < start {
+                break;
+            }
+            if let Some((h_offset, max_col, col, second_col)) = word_col_bounds(word_start) {
+                if col < h_offset {
+                    // Past the left edge of the viewport; jump straight to the previous line.
+                    let line = text.char_to_line(word_start);
+                    if line > 0 {
+                        let prev_line_start = text.line_to_char(line);
+                        if prev_line_start > start {
+                            cursor_rev = Range::point(prev_line_start);
+                            continue;
+                        }
+                    }
+                    break;
+                }
+                if second_col >= max_col {
+                    continue;
+                }
+            }
+            changed = true;
             words.push(cursor_rev);
             if words.len() == jump_label_limit {
                 break 'outer;
@@ -7223,7 +7310,7 @@ fn jump_to_word(cx: &mut Context, behaviour: Movement) {
             break;
         }
     }
-    jump_to_label(cx, words, behaviour)
+    words
 }
 
 fn lsp_or_syntax_symbol_picker(cx: &mut Context) {
@@ -7254,5 +7341,115 @@ fn lsp_or_syntax_workspace_symbol_picker(cx: &mut Context) {
         lsp::workspace_symbol_picker(cx);
     } else {
         syntax_workspace_symbol_picker(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_text_format() -> TextFormat {
+        TextFormat {
+            soft_wrap: false,
+            tab_width: 4,
+            max_wrap: 20,
+            max_indent_retain: 40,
+            wrap_indicator: "".into(),
+            wrap_indicator_highlight: None,
+            viewport_width: 80,
+            soft_wrap_at_text_width: false,
+        }
+    }
+
+    #[test]
+    fn collect_jump_words_skips_offscreen_right_and_reaches_next_line() {
+        let rope = Rope::from("abc def ghi jkl mno pqr\nvisible target\n");
+        let text = rope.slice(..);
+        let text_fmt = test_text_format();
+        let annotations = TextAnnotations::default();
+
+        // Only columns 0..12 are visible (abc def ghi has 'g' at col 8, 'h' at col 9;
+        // jkl starts at col 12).
+        let words = collect_jump_words(
+            text,
+            0,
+            text.len_chars(),
+            0,
+            100,
+            Some((0, 12, &text_fmt, &annotations)),
+        );
+        let fragments: Vec<String> = words.iter().map(|r| r.fragment(text).to_string()).collect();
+
+        assert_eq!(fragments, vec!["def", "ghi", "visible", "target"]);
+    }
+
+    #[test]
+    fn collect_jump_words_skips_offscreen_left_and_right_bidirectionally() {
+        let rope = Rope::from("aaa bbb ccc ddd eee fff\n111 222 333 444 555 666\n");
+        let text = rope.slice(..);
+        let text_fmt = test_text_format();
+        let annotations = TextAnnotations::default();
+
+        // Visible columns 4..15:
+        // col 0..3: "aaa"/"111" (offscreen left)
+        // col 4..7: "bbb"/"222" (visible)
+        // col 8..11: "ccc"/"333" (visible; cursor is on "333", which is skipped)
+        // col 12..15: "ddd"/"444" (visible)
+        // col 16..19: "eee"/"555" (offscreen right)
+        let cursor = text.line_to_char(1) + 8; // on "333"
+        let words = collect_jump_words(
+            text,
+            0,
+            text.len_chars(),
+            cursor,
+            100,
+            Some((4, 15, &text_fmt, &annotations)),
+        );
+        let fragments: Vec<String> = words.iter().map(|r| r.fragment(text).to_string()).collect();
+
+        assert!(fragments.contains(&"bbb".to_string()));
+        assert!(fragments.contains(&"ccc".to_string()));
+        assert!(fragments.contains(&"ddd".to_string()));
+        assert!(fragments.contains(&"222".to_string()));
+        assert!(!fragments.contains(&"333".to_string()));
+        assert!(fragments.contains(&"444".to_string()));
+        assert!(!fragments.contains(&"aaa".to_string()));
+        assert!(!fragments.contains(&"eee".to_string()));
+        assert!(!fragments.contains(&"fff".to_string()));
+        assert!(!fragments.contains(&"111".to_string()));
+        assert!(!fragments.contains(&"555".to_string()));
+        assert!(!fragments.contains(&"666".to_string()));
+    }
+
+    #[test]
+    fn collect_jump_words_excludes_clipped_second_label_char() {
+        let rope = Rope::from("aa bb cc\n");
+        let text = rope.slice(..);
+        let text_fmt = test_text_format();
+        let annotations = TextAnnotations::default();
+
+        // "cc" starts at col 6, second label char at col 7 (== max_col).
+        let words = collect_jump_words(
+            text,
+            0,
+            text.len_chars(),
+            0,
+            100,
+            Some((0, 7, &text_fmt, &annotations)),
+        );
+        let fragments: Vec<String> = words.iter().map(|r| r.fragment(text).to_string()).collect();
+
+        assert_eq!(fragments, vec!["bb"]);
+    }
+
+    #[test]
+    fn collect_jump_words_includes_all_words_when_soft_wrap_enabled() {
+        let rope = Rope::from("abc def ghi jkl\nvisible target\n");
+        let text = rope.slice(..);
+
+        let words = collect_jump_words(text, 0, text.len_chars(), 0, 100, None);
+        let fragments: Vec<String> = words.iter().map(|r| r.fragment(text).to_string()).collect();
+
+        assert_eq!(fragments, vec!["def", "ghi", "jkl", "visible", "target"]);
     }
 }
