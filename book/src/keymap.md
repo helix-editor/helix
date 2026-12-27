@@ -14,6 +14,7 @@
     - [Space mode](#space-mode)
       - [Popup](#popup)
       - [Completion Menu](#completion-menu)
+      - [Code Action Menu](#code-action-menu)
       - [Signature-help Popup](#signature-help-popup)
     - [Unimpaired](#unimpaired)
 - [Insert mode](#insert-mode)
@@ -345,6 +346,21 @@ Displays documentation for the selected completion item. Remapping currently not
 | `Ctrl-c`                    | Close menu and reject completion |
 
 Any other keypresses result in the completion being accepted.
+
+##### Code Action Menu
+
+Lists code actions offered by language servers. Remapping currently not supported.
+
+| Key                              | Description                    |
+| ----                             | -----------                    |
+| `Shift-Tab`, `Ctrl-p`, `Up`, `k` | Previous entry                 |
+| `Tab`, `Ctrl-n`, `Down`, `j`     | Next entry                     |
+| `Ctrl-u`, `PageUp`               | Half page up                   |
+| `Ctrl-d`, `PageDown`             | Half page down                 |
+| `Enter`                          | Close menu and apply action    |
+| `Esc`, `Ctrl-c`                  | Close menu                     |
+
+Any other keypress closes the menu.
 
 ##### Signature-help Popup
 
