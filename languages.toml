@@ -1529,7 +1529,7 @@ indent = { tab-width = 4, unit = "    " }
 
 [[grammar]]
 name = "smali"
-source = { git = "https://github.com/tree-sitter-grammars/tree-sitter-smali", rev = "fdfa6a1febc43c7467aa7e937b87b607956f2346" }
+source = { git = "https://github.com/tree-sitter-grammars/tree-sitter-smali", rev = "cdf4fd71a6e24cc1da5b1061420f2489fc9e8ff3" }
 
 [[language]]
 name = "ledger"
