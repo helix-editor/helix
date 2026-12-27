@@ -18,6 +18,7 @@ bass = { command = "bass", args = ["--lsp"] }
 beancount-language-server = { command = "beancount-language-server" }
 bicep-langserver = { command = "bicep-langserver" }
 biome-lsp-proxy = { command = "biome", args = ["lsp-proxy"] }
+birdcc = { command = "birdcc", args = ["lsp", "--stdio"] }
 bitbake-language-server = { command = "bitbake-language-server" }
 buck2 = { command = "buck2", args = ["lsp"] }
 buf = { command = "buf", args = ["lsp", "serve", "--timeout", "0"] }
@@ -5655,3 +5656,18 @@ comment-tokens = ["REM", "::"]
 [[grammar]]
 name = "batch"
 source = { git = "https://github.com/wharflab/tree-sitter-batch", rev = "5fc5f54267ef9a78e7a5319b80e092194252aabf" }
+
+[[language]]
+name = "bird"
+scope = "source.bird"
+language-id = "bird2"
+file-types = ["bird", "bird2", "bird3", "bird6", { glob = "bird.conf" }, { glob = "bird2.conf" }, { glob = "bird3.conf" }, { glob = "bird6.conf" }]
+roots = ["bird.config.json", "birdcc.config.json"]
+comment-token = "#"
+block-comment-tokens = { start = "/*", end = "*/" }
+indent = { tab-width = 4, unit = "    " }
+language-servers = ["birdcc"]
+
+[[grammar]]
+name = "bird"
+source = { git = "https://github.com/bird-chinese-community/tree-sitter-bird", rev = "8ce6c045ab85704fbd5607a224feb74becf4a954" }
