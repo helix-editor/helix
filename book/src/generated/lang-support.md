@@ -269,7 +269,7 @@
 | slang | ✓ | ✓ | ✓ |  |  | `slangd` |
 | slint | ✓ | ✓ | ✓ |  |  | `slint-lsp` |
 | slisp | ✓ |  |  | ✓ |  |  |
-| smali | ✓ |  | ✓ |  |  | `smalisp` |
+| smali | ✓ | ✓ | ✓ | ✓ | ✓ | `smalisp` |
 | smithy | ✓ |  |  |  |  | `cs` |
 | sml | ✓ |  |  |  |  | `millet-ls` |
 | snakemake | ✓ |  | ✓ |  |  | `pylsp` |
