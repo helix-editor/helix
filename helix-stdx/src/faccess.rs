@@ -244,9 +244,13 @@ mod imp {
                     return Err(io::Error::last_os_error());
                 }
 
-                let token: *mut HANDLE = std::ptr::null_mut();
-                let err =
-                    OpenThreadToken(GetCurrentThread(), TOKEN_DUPLICATE | TOKEN_QUERY, 0, token);
+                let mut token: HANDLE = std::ptr::null_mut();
+                let err = OpenThreadToken(
+                    GetCurrentThread(),
+                    TOKEN_DUPLICATE | TOKEN_QUERY,
+                    0,
+                    &mut token,
+                );
 
                 RevertToSelf();
 
@@ -254,7 +258,7 @@ mod imp {
                     return Err(io::Error::last_os_error());
                 }
 
-                Ok(Self(*token))
+                Ok(Self(token))
             }
         }
 
@@ -507,4 +511,17 @@ pub fn copy_metadata(from: &Path, to: &Path) -> io::Result<()> {
 
 pub fn hardlink_count(p: &Path) -> io::Result<u64> {
     imp::hardlink_count(p)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writable_dir_is_not_readonly() {
+        let dir = std::env::temp_dir();
+        let res = imp::access(&dir, AccessMode::WRITE);
+        assert!(res.is_ok(), "expected writable dir {dir:?}, got {res:?}");
+        assert!(!readonly(&dir));
+    }
 }
