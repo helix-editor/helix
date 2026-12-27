@@ -41,6 +41,7 @@ pub struct Prompt {
     completion: Vec<Completion>,
     selection: Option<usize>,
     history_register: Option<char>,
+    history_suggestion: Option<Option<String>>,
     history_pos: Option<usize>,
     completion_fn: CompletionFn,
     callback_fn: CallbackFn,
@@ -97,6 +98,7 @@ impl Prompt {
             completion: Vec::new(),
             selection: None,
             history_register,
+            history_suggestion: None,
             history_pos: None,
             completion_fn: Box::new(completion_fn),
             callback_fn: Box::new(callback_fn),
@@ -139,6 +141,7 @@ impl Prompt {
 
     pub fn with_history_register(&mut self, history_register: Option<char>) -> &mut Self {
         self.history_register = history_register;
+        self.history_suggestion = None;
         self
     }
 
@@ -152,6 +155,19 @@ impl Prompt {
     ) -> Option<Cow<'a, str>> {
         self.history_register
             .and_then(|reg| editor.registers.first(reg, editor))
+    }
+
+    /// Returns the cached suggestion from the history register so rendering an empty
+    /// prompt does not re-read external clipboard registers on every frame.
+    fn cached_history_suggestion(&mut self, editor: &Editor) -> Option<&str> {
+        let history_register = self.history_register;
+        self.history_suggestion
+            .get_or_insert_with(|| {
+                history_register
+                    .and_then(|reg| editor.registers.first(reg, editor))
+                    .map(Cow::into_owned)
+            })
+            .as_deref()
     }
 
     pub fn recalculate_completion(&mut self, editor: &Editor) {
@@ -523,13 +539,9 @@ impl Prompt {
         if self.line.is_empty() {
             self.anchor = 0;
             // Show the most recently entered value as a suggestion.
-            if let Some(suggestion) = self.first_history_completion(cx.editor) {
-                surface.set_string(
-                    self.line_area.x,
-                    self.line_area.y,
-                    &suggestion,
-                    suggestion_color,
-                );
+            let (x, y) = (self.line_area.x, self.line_area.y);
+            if let Some(suggestion) = self.cached_history_suggestion(cx.editor) {
+                surface.set_string(x, y, suggestion, suggestion_color);
             }
         } else if let Some((language, loader)) = self.language.as_ref() {
             let mut text: ui::text::Text = crate::ui::markdown::highlighted_code_block(
@@ -796,5 +808,52 @@ impl Component for Prompt {
             Some(Position::new(area.y as usize + line, col)),
             editor.config().cursor_shape.from_mode(Mode::Insert),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arc_swap::access::Map;
+
+    fn test_editor() -> Editor {
+        let config = Arc::new(ArcSwap::from_pointee(crate::config::Config::default()));
+        let handlers = crate::handlers::setup(config.clone());
+        Editor::new(
+            Rect::new(0, 0, 80, 24),
+            Arc::new(helix_view::theme::Loader::new(&[])),
+            Arc::new(ArcSwap::from_pointee(syntax::Loader::default())),
+            Arc::new(Map::new(config, |c: &crate::config::Config| &c.editor)),
+            handlers,
+            helix_loader::workspace_trust::WorkspaceTrust::fully_trusted(),
+        )
+    }
+
+    #[tokio::test]
+    async fn history_suggestion_is_cached_until_register_changes() {
+        let mut editor = test_editor();
+        editor
+            .registers
+            .write('a', vec!["first".to_string()])
+            .unwrap();
+        editor
+            .registers
+            .write('b', vec!["other".to_string()])
+            .unwrap();
+
+        let mut prompt = Prompt::new("search:".into(), Some('a'), |_, _| Vec::new(), |_, _, _| {});
+
+        assert_eq!(prompt.cached_history_suggestion(&editor), Some("first"));
+
+        // Mutating the underlying register must not re-read during subsequent renders.
+        editor
+            .registers
+            .write('a', vec!["second".to_string()])
+            .unwrap();
+        assert_eq!(prompt.cached_history_suggestion(&editor), Some("first"));
+
+        // Switching the history register invalidates the cached suggestion.
+        prompt.with_history_register(Some('b'));
+        assert_eq!(prompt.cached_history_suggestion(&editor), Some("other"));
     }
 }
