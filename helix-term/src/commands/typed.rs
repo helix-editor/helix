@@ -4391,6 +4391,9 @@ pub fn complete_command_args(
                 });
             complete_expand(editor, &token, arg_completer, offset + token.content_start)
         }
+        TokenKind::Expansion(ExpansionKind::Json) => {
+            complete_expand(editor, &token, None, offset + token.content_start)
+        }
         TokenKind::Expansion(ExpansionKind::Variable) => {
             complete_variable_expansion(&token.content, offset + token.content_start)
         }
@@ -4489,7 +4492,7 @@ fn complete_expand(
                 TokenKind::Expansion(ExpansionKind::Variable) => {
                     return complete_variable_expansion(&token.content, local_offset);
                 }
-                TokenKind::Expansion(ExpansionKind::Shell) => {
+                TokenKind::Expansion(ExpansionKind::Shell | ExpansionKind::Json) => {
                     return complete_expand(editor, &token, None, local_offset);
                 }
                 TokenKind::ExpansionKind => {

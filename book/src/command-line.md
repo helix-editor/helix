@@ -60,6 +60,7 @@ Aside from editor variables, the following expansions may be used:
 * Unicode `%u{..}`. The contents may contain up to six hexadecimal numbers corresponding to a Unicode codepoint value. For example `:echo %u{25CF}` prints `●` to the statusline.
 * Shell `%sh{..}`. The contents are passed to the configured shell command. For example `:echo %sh{echo "20 * 5" | bc}` may print `100` on the statusline on when using a shell with `echo` and the `bc` calculator installed. Shell expansions are evaluated recursively. `%sh{echo '%{buffer_name}:%{cursor_line}'}` for example executes a command like `echo 'README.md:1'`: the variables within the `%sh{..}` expansion are evaluated before executing the shell command.
 * Register `%reg{..}`. The contents should be a single character representing the register name. For example, `:set-register a hello world` followed by `echo %reg{a}` prints `hello world` to the statusline.
+* JSON string `%json{..}`. Helix expands the contents and encodes the result as a single JSON string, including the surrounding double quotes. For example, `%json{%{cursor_line}}` produces `"1"` on the first line.
 
 As mentioned above, double quotes can be used to surround arguments containing spaces but also support expansions within the quoted content unlike single quotes or backticks. For example `:echo "circle: %u{25CF}"` prints `circle: ●` to the statusline while `:echo 'circle: %u{25CF}'` prints `circle: %u{25CF}`.
 
@@ -88,3 +89,5 @@ The `:set-option` and `:toggle-option` commands use regular parsing for the firs
 When providing multiple values to `:toggle-option` there should be no duplicates. `:toggle-option indent-heuristic hybrid simple tree-sitter simple` for example would only toggle between "hybrid" and "tree-sitter" values.
 
 `:lsp-workspace-command` works similarly to `:toggle-option`. The first argument (if present) is parsed according to normal rules. The rest of the line is parsed as JSON values. Unlike `:toggle-option`, string arguments for a command must be quoted. For example `:lsp-workspace-command lsp.Command "foo" "bar"`.
+
+To pass the current file path as a JSON string, use `:lsp-workspace-command lsp.Command %json{%{file_path_absolute}}`. This escapes backslashes in Windows paths and quotes in file names. The expansion supplies its own quotes. Other arguments keep their JSON types, as in `:lsp-workspace-command lsp.Command %json{%{file_path_absolute}} true 42`.
