@@ -105,6 +105,7 @@ pub fn raw_regex_prompt(
     doc.append_changes_to_history(view);
     let saved_selection = Jump::new(doc, doc.selection(view.id).clone());
     let saved_offset = doc.view_offset(view.id);
+    let large_document = doc.text().len_bytes() >= 512 * 1024;
     let config = cx.editor.config();
 
     let mut prompt = Prompt::new(
@@ -196,6 +197,11 @@ pub fn raw_regex_prompt(
         },
     )
     .with_language("regex", std::sync::Arc::clone(&cx.editor.syn_loader));
+    // Short prefixes can produce hundreds of thousands of selections. Only
+    // defer previews: validation and cancellation still run synchronously.
+    if large_document {
+        prompt.debounce_updates();
+    }
     // Calculate initial completion
     prompt.recalculate_completion(cx.editor);
     // prompt
