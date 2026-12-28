@@ -87,7 +87,10 @@ impl Transport {
             server_stdout,
             client_tx.clone(),
         ));
-        tokio::spawn(Self::err(transport.clone(), server_stderr));
+        let stderr_transport = transport.clone();
+        tokio::spawn(async move {
+            Self::err(&stderr_transport.name, server_stderr).await;
+        });
         tokio::spawn(Self::send(
             transport,
             server_stdin,
@@ -356,15 +359,20 @@ impl Transport {
         }
     }
 
-    async fn err(transport: Arc<Self>, mut server_stderr: BufReader<ChildStderr>) {
+    async fn err(language_server_name: &str, mut server_stderr: impl AsyncBufRead + Unpin + Send) {
         let mut recv_buffer = String::new();
         loop {
-            match Self::recv_server_error(&mut server_stderr, &mut recv_buffer, &transport.name)
-                .await
+            match Self::recv_server_error(
+                &mut server_stderr,
+                &mut recv_buffer,
+                language_server_name,
+            )
+            .await
             {
                 Ok(_) => {}
+                Err(Error::StreamClosed) => break,
                 Err(err) => {
-                    error!("{} err: <- {err:?}", transport.name);
+                    error!("{language_server_name} err: <- {err:?}");
                     break;
                 }
             }
@@ -506,5 +514,70 @@ impl Transport {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Transport;
+    use log::{Level, LevelFilter, Log, Metadata, Record};
+    use std::{
+        io,
+        pin::Pin,
+        sync::Mutex,
+        task::{Context, Poll},
+    };
+    use tokio::io::{AsyncRead, BufReader, ReadBuf};
+
+    const TEST_SERVER: &str = "stderr-test-server";
+
+    struct StderrLogger(Mutex<Vec<String>>);
+
+    impl Log for StderrLogger {
+        fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+            metadata.level() == Level::Error
+        }
+
+        fn log(&self, record: &Record<'_>) {
+            if self.enabled(record.metadata()) {
+                let message = record.args().to_string();
+                if message.starts_with(TEST_SERVER) {
+                    self.0.lock().unwrap().push(message);
+                }
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    struct FailingReader;
+
+    impl AsyncRead for FailingReader {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Poll::Ready(Err(io::Error::other("stderr read failed")))
+        }
+    }
+
+    #[tokio::test]
+    async fn stderr_logs_output_and_read_errors_but_not_eof() {
+        static LOGGER: StderrLogger = StderrLogger(Mutex::new(Vec::new()));
+        log::set_logger(&LOGGER).unwrap();
+        log::set_max_level(LevelFilter::Error);
+
+        Transport::err(TEST_SERVER, BufReader::new(FailingReader)).await;
+        let messages = std::mem::take(&mut *LOGGER.0.lock().unwrap());
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0].contains("stderr read failed"), "{messages:?}");
+
+        Transport::err(TEST_SERVER, &b"server diagnostic\n"[..]).await;
+        let messages = std::mem::take(&mut *LOGGER.0.lock().unwrap());
+        assert_eq!(
+            messages,
+            [r#"stderr-test-server err <- "server diagnostic\n""#]
+        );
     }
 }
