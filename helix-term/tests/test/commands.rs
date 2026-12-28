@@ -1095,3 +1095,56 @@ async fn test_reflow_selections_in_one_paragraph() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+fn regex_test_app(text: String) -> anyhow::Result<Application> {
+    let mut app = AppBuilder::new().build()?;
+    let (view, doc) = helix_view::current!(app.editor);
+    let change = helix_core::Transaction::change(
+        doc.text(),
+        std::iter::once((0, doc.text().len_chars(), Some(text.into()))),
+    )
+    .with_selection(Selection::single(0, 1));
+    doc.apply(&change, view.id);
+    Ok(app)
+}
+
+async fn send_burst(app: &mut Application, keys: &str) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    use crossterm::event::{Event, KeyEvent};
+    #[cfg(not(windows))]
+    use termina::event::{Event, KeyEvent};
+
+    for key in helix_view::input::parse_macro(keys)? {
+        app.handle_terminal_events(Ok(Event::Key(KeyEvent::from(key))))
+            .await;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn regex_preview_waits_for_idle_on_large_documents() -> anyhow::Result<()> {
+    let mut app = regex_test_app(format!("x ant apple\n{}", "filler text\n".repeat(45_000)))?;
+    let selection = |app: &Application| {
+        let (view, doc) = helix_view::current_ref!(app.editor);
+        doc.selection(view.id).clone()
+    };
+    send_burst(&mut app, "/ax<backspace>p").await?;
+    assert_eq!(selection(&app), Selection::single(0, 1));
+    app.handle_idle_timeout().await;
+    assert_eq!(selection(&app), Selection::single(6, 8));
+    send_burst(&mut app, "p<esc>").await?;
+    app.handle_idle_timeout().await;
+    assert_eq!(selection(&app), Selection::single(0, 1));
+
+    send_burst(&mut app, "%sap").await?;
+    assert_eq!(
+        selection(&app).primary().len(),
+        helix_view::doc!(app.editor).text().len_chars()
+    );
+    send_burst(&mut app, "p<ret>").await?;
+    assert_eq!(selection(&app), Selection::single(6, 9));
+    let mut small = regex_test_app("x ant apple\n".into())?;
+    send_burst(&mut small, "/ap").await?;
+    assert_eq!(selection(&small), Selection::single(6, 8));
+    Ok(())
+}

@@ -44,6 +44,8 @@ pub struct Prompt {
     history_pos: Option<usize>,
     completion_fn: CompletionFn,
     callback_fn: CallbackFn,
+    debounce_updates: bool,
+    update_pending: bool,
     pub doc_fn: DocFn,
     next_char_handler: Option<PromptCharHandler>,
     language: Option<(&'static str, Arc<ArcSwap<syntax::Loader>>)>,
@@ -100,6 +102,8 @@ impl Prompt {
             history_pos: None,
             completion_fn: Box::new(completion_fn),
             callback_fn: Box::new(callback_fn),
+            debounce_updates: false,
+            update_pending: false,
             doc_fn: Box::new(|_| None),
             next_char_handler: None,
             language: None,
@@ -110,6 +114,19 @@ impl Prompt {
     #[inline]
     pub(crate) fn position(&self) -> usize {
         self.cursor
+    }
+
+    pub(super) fn debounce_updates(&mut self) {
+        self.debounce_updates = true;
+    }
+
+    fn update(&mut self, cx: &mut Context) {
+        if self.debounce_updates {
+            self.update_pending = true;
+            cx.editor.reset_idle_timer();
+        } else {
+            (self.callback_fn)(cx, &self.line, PromptEvent::Update);
+        }
     }
 
     pub fn with_line(mut self, line: String, editor: &Editor) -> Self {
@@ -368,7 +385,7 @@ impl Prompt {
         self.history_pos = Some(index);
 
         self.move_end();
-        (self.callback_fn)(cx, &self.line, PromptEvent::Update);
+        self.update(cx);
         self.recalculate_completion(cx.editor);
     }
 
@@ -605,8 +622,17 @@ impl Prompt {
 impl Component for Prompt {
     fn handle_event(&mut self, event: &Event, cx: &mut Context) -> EventResult {
         let event = match event {
+            Event::IdleTimeout if self.update_pending => {
+                self.update_pending = false;
+                (self.callback_fn)(cx, &self.line, PromptEvent::Update);
+                cx.editor.needs_redraw = true;
+                return EventResult::Ignored(None);
+            }
             Event::Paste(data) => {
                 self.insert_str(data, cx.editor);
+                if self.debounce_updates {
+                    self.update(cx);
+                }
                 self.recalculate_completion(cx.editor);
                 return EventResult::Consumed(None);
             }
@@ -636,27 +662,27 @@ impl Component for Prompt {
             ctrl!('a') | key!(Home) => self.move_start(),
             ctrl!('w') | alt!(Backspace) | ctrl!(Backspace) => {
                 self.delete_word_backwards(cx.editor);
-                (self.callback_fn)(cx, &self.line, PromptEvent::Update);
+                self.update(cx);
             }
             alt!('d') | alt!(Delete) | ctrl!(Delete) => {
                 self.delete_word_forwards(cx.editor);
-                (self.callback_fn)(cx, &self.line, PromptEvent::Update);
+                self.update(cx);
             }
             ctrl!('k') => {
                 self.kill_to_end_of_line(cx.editor);
-                (self.callback_fn)(cx, &self.line, PromptEvent::Update);
+                self.update(cx);
             }
             ctrl!('u') => {
                 self.kill_to_start_of_line(cx.editor);
-                (self.callback_fn)(cx, &self.line, PromptEvent::Update);
+                self.update(cx);
             }
             ctrl!('h') | key!(Backspace) | shift!(Backspace) => {
                 self.delete_char_backwards(cx.editor);
-                (self.callback_fn)(cx, &self.line, PromptEvent::Update);
+                self.update(cx);
             }
             ctrl!('d') | key!(Delete) => {
                 self.delete_char_forwards(cx.editor);
-                (self.callback_fn)(cx, &self.line, PromptEvent::Update);
+                self.update(cx);
             }
             ctrl!('s') => {
                 let (view, doc) = current!(cx.editor);
@@ -673,7 +699,7 @@ impl Component for Prompt {
                 let line = text.slice(range.from()..range.to()).to_string();
                 if !line.is_empty() {
                     self.insert_str(line.as_str(), cx.editor);
-                    (self.callback_fn)(cx, &self.line, PromptEvent::Update);
+                    self.update(cx);
                 }
             }
             key!(Enter) => {
@@ -724,11 +750,11 @@ impl Component for Prompt {
                 if self.completion.len() == 1 && self.line.ends_with(std::path::MAIN_SEPARATOR) {
                     self.recalculate_completion(cx.editor);
                 }
-                (self.callback_fn)(cx, &self.line, PromptEvent::Update)
+                self.update(cx)
             }
             shift!(Tab) => {
                 self.change_completion_selection(CompletionDirection::Backward);
-                (self.callback_fn)(cx, &self.line, PromptEvent::Update)
+                self.update(cx)
             }
             ctrl!('q') => self.exit_selection(),
             ctrl!('r') => {
@@ -748,7 +774,7 @@ impl Component for Prompt {
                         context.editor,
                     );
                 }));
-                (self.callback_fn)(cx, &self.line, PromptEvent::Update);
+                self.update(cx);
                 return EventResult::Consumed(None);
             }
             // any char event that's not mapped to any other combo
@@ -757,7 +783,7 @@ impl Component for Prompt {
                 modifiers: _,
             } => {
                 self.insert_char(c, cx);
-                (self.callback_fn)(cx, &self.line, PromptEvent::Update);
+                self.update(cx);
             }
             _ => (),
         };
