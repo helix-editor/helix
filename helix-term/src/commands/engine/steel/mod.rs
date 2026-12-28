@@ -5116,13 +5116,11 @@ fn enqueue_command(cx: &mut Context, callback_fn: SteelVal) {
 }
 
 // Apply arbitrary delay for update rate...
-fn enqueue_command_with_delay(cx: &mut Context, delay: SteelVal, callback_fn: SteelVal) {
+fn enqueue_command_with_delay(cx: &mut Context, delay: u64, callback_fn: SteelVal) {
     let rooted = callback_fn.as_rooted();
     let current_gen = load_generation();
 
     let callback = async move {
-        let delay = delay.int_or_else(|| panic!("FIX ME")).unwrap();
-
         tokio::time::sleep(tokio::time::Duration::from_millis(delay as u64)).await;
 
         let call: Box<LocalJobCallback> = Box::new(
