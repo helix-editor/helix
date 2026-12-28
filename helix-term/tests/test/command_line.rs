@@ -117,6 +117,31 @@ async fn unicode_expansion() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn json_string_expansion() -> anyhow::Result<()> {
+    test_statusline(
+        r#":echo %json{%{file_path_absolute}}"#,
+        &serde_json::to_string(&helix_stdx::env::current_working_dir().to_string_lossy())?,
+        Severity::Info,
+    )
+    .await?;
+    test_statusline(
+        r#":echo %json{C:\new\test file.ts}"#,
+        r#""C:\\new\\test file.ts""#,
+        Severity::Info,
+    )
+    .await?;
+    test_statusline(
+        r#":echo %json{%u{22}مكتبة%u{22}%u{a}%%}"#,
+        r#""\"مكتبة\"\n%""#,
+        Severity::Info,
+    )
+    .await?;
+    test_statusline(r#":echo %json{%{cursor_l<tab>}}"#, r#""1""#, Severity::Info).await?;
+    test_statusline(r#":echo %json{%reg{a}}"#, "\"\"", Severity::Info).await?;
+    Ok(())
+}
+
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn shell_expansion() -> anyhow::Result<()> {

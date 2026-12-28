@@ -129,6 +129,12 @@ pub fn expand<'a>(editor: &Editor, token: Token<'a>) -> Result<Cow<'a, str>> {
         TokenKind::Expand => expand_inner(editor, token.content),
         TokenKind::Expansion(ExpansionKind::Shell) => expand_shell(editor, token.content),
         TokenKind::Expansion(ExpansionKind::Register) => expand_register(editor, token.content),
+        TokenKind::Expansion(ExpansionKind::Json) => {
+            let mut text = String::new();
+            let rest = expand_into(editor, &token.content, &mut text)?;
+            text.push_str(rest);
+            Ok(Cow::Owned(serde_json::to_string(&text)?))
+        }
         // Note: see the docs for this variant.
         TokenKind::ExpansionKind => unreachable!(
             "expansion name tokens cannot be emitted when command line validation is enabled"
@@ -203,6 +209,17 @@ pub fn expand_register<'a>(editor: &Editor, content: Cow<'a, str>) -> Result<Cow
 /// Expand a token's contents recursively.
 fn expand_inner<'a>(editor: &Editor, content: Cow<'a, str>) -> Result<Cow<'a, str>> {
     let mut escaped = String::new();
+    let rest = expand_into(editor, &content, &mut escaped)?;
+    if escaped.is_empty() {
+        Ok(content)
+    } else {
+        escaped.push_str(rest);
+        Ok(Cow::Owned(escaped))
+    }
+}
+
+/// Expand through the last percent token and return the unexpanded suffix.
+fn expand_into<'a>(editor: &Editor, content: &'a str, escaped: &mut String) -> Result<&'a str> {
     let mut start = 0;
 
     while let Some(offset) = content[start..].find('%') {
@@ -230,12 +247,7 @@ fn expand_inner<'a>(editor: &Editor, content: Cow<'a, str>) -> Result<Cow<'a, st
         }
     }
 
-    if escaped.is_empty() {
-        Ok(content)
-    } else {
-        escaped.push_str(&content[start..]);
-        Ok(Cow::Owned(escaped))
-    }
+    Ok(&content[start..])
 }
 
 // Note: the lifetime of the expanded variable (the `Cow`) must not be tied to the lifetime of
