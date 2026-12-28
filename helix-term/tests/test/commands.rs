@@ -9,6 +9,47 @@ mod rotate_selection_contents;
 mod workspace_edit;
 mod write;
 
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn file_picker_matches_both_path_separators() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let start = root.path().join("start.txt");
+    let nested = root.path().join("src").join("!lib.txt");
+    std::fs::create_dir(root.path().join("src"))?;
+    std::fs::write(&start, "")?;
+    std::fs::write(&nested, "")?;
+    std::fs::write(root.path().join("src!lib.txt"), "")?;
+    let nested = helix_stdx::path::normalize(nested);
+
+    let mut config = Config::default();
+    config.keys.insert(
+        helix_view::document::Mode::Normal,
+        toml::from_str(r#"X = "file_picker_in_current_buffer_directory""#)?,
+    );
+
+    // Disable the preview and let the picker finish filtering before pressing Enter.
+    for keys in ["X<C-t>src/!lib", r"X<C-t>src\!lib", "X<C-t>src/ lib"] {
+        let mut app = AppBuilder::new()
+            .with_config(config.clone())
+            .with_file(&start, None)
+            .build()?;
+        let check = |app: &Application| {
+            assert_eq!(
+                helix_view::doc!(app.editor).path(),
+                Some(nested.as_path()),
+                "{keys}"
+            );
+        };
+        test_key_sequences(
+            &mut app,
+            vec![(Some(keys), None), (Some("<ret>"), Some(&check))],
+            false,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn search_selection_detect_word_boundaries_at_eof() -> anyhow::Result<()> {
     // <https://github.com/helix-editor/helix/issues/12609>

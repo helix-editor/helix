@@ -197,6 +197,7 @@ pub struct Column<T, D> {
     /// global search) is not used for filtering twice.
     filter: bool,
     hidden: bool,
+    match_paths: bool,
 }
 
 impl<T, D> Column<T, D> {
@@ -206,6 +207,7 @@ impl<T, D> Column<T, D> {
             format,
             filter: true,
             hidden: false,
+            match_paths: false,
         }
     }
 
@@ -218,6 +220,7 @@ impl<T, D> Column<T, D> {
             format,
             filter: false,
             hidden: true,
+            match_paths: false,
         }
     }
 
@@ -226,12 +229,49 @@ impl<T, D> Column<T, D> {
         self
     }
 
+    pub(super) fn match_paths(mut self) -> Self {
+        self.match_paths = cfg!(windows);
+        self
+    }
+
+    fn match_pattern<'a>(&self, pattern: &'a str) -> Cow<'a, str> {
+        if !self.match_paths || !pattern.contains('\\') {
+            return Cow::Borrowed(pattern);
+        }
+
+        // Use '/' for matching so a separator before a space doesn't become
+        // an escape. Keep backslashes that already escape nucleo syntax.
+        let mut start = 0;
+        let mut normalized = String::with_capacity(pattern.len());
+        for (i, mut ch) in pattern.char_indices() {
+            if ch == ' ' && !pattern[..i].ends_with('\\') {
+                start = i + 1;
+            } else if ch == '\\' {
+                let escape = matches!(
+                    (&pattern[start..i], &pattern.as_bytes()[i + 1..]),
+                    (_, [b' ', ..])
+                        | ("", [b'!', ..])
+                        | ("" | "!", [b'^' | b'\'', ..])
+                        | (_, [b'$'] | [b'$', b' ', ..])
+                );
+                if !escape {
+                    ch = '/';
+                }
+            }
+            normalized.push(ch);
+        }
+        Cow::Owned(normalized)
+    }
+
     fn format<'a>(&self, item: &'a T, data: &'a D) -> Cell<'a> {
         (self.format)(item, data)
     }
 
     fn format_text<'a>(&self, item: &'a T, data: &'a D) -> Cow<'a, str> {
         let text: String = self.format(item, data).content.into();
+        if self.match_paths && text.contains('\\') {
+            return text.replace('\\', "/").into();
+        }
         text.into()
     }
 }
@@ -563,10 +603,11 @@ impl<T: 'static + Send + Sync, D: 'static + Send + Sync> Picker<T, D> {
             if pattern == old_pattern {
                 continue;
             }
-            let is_append = pattern.starts_with(old_pattern);
+            let pattern = column.match_pattern(pattern);
+            let is_append = pattern.starts_with(column.match_pattern(old_pattern).as_ref());
             self.matcher.pattern.reparse(
                 i,
-                pattern,
+                &pattern,
                 CaseMatching::Smart,
                 Normalization::Smart,
                 is_append,
