@@ -213,7 +213,8 @@ pub fn move_prev_sub_word_end(slice: RopeSlice, range: Range, count: usize) -> R
     word_move(slice, range, count, WordMotionTarget::PrevSubWordEnd)
 }
 
-fn word_move(slice: RopeSlice, range: Range, count: usize, target: WordMotionTarget) -> Range {
+/// Move from the block cursor, selecting the word motion's span.
+pub fn word_move(slice: RopeSlice, range: Range, count: usize, target: WordMotionTarget) -> Range {
     let is_prev = matches!(
         target,
         WordMotionTarget::PrevWordStart
@@ -249,8 +250,27 @@ fn word_move(slice: RopeSlice, range: Range, count: usize, target: WordMotionTar
         }
     };
 
-    // Do the main work.
-    let mut range = start_range;
+    word_move_from(slice, start_range, count, target)
+}
+
+/// Move from an insertion point, without skipping the character under a block cursor.
+pub fn word_boundary(
+    slice: RopeSlice,
+    pos: usize,
+    count: usize,
+    target: WordMotionTarget,
+) -> usize {
+    word_move_from(slice, Range::point(pos), count, target)
+        .grapheme_aligned(slice)
+        .head
+}
+
+fn word_move_from(
+    slice: RopeSlice,
+    mut range: Range,
+    count: usize,
+    target: WordMotionTarget,
+) -> Range {
     for _ in 0..count {
         let next_range = slice.chars_at(range.head).range_to_target(target, range);
         if range == next_range {

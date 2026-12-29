@@ -1,6 +1,50 @@
 use super::*;
 
 #[tokio::test(flavor = "multi_thread")]
+async fn insert_mode_word_motions() -> anyhow::Result<()> {
+    let mut config = test_config();
+    config.keys = toml::from_str(
+        r#"
+        [insert]
+        C-right = "move_next_word_start"
+        C-left = "move_prev_word_start"
+        A-right = "move_next_sub_word_start"
+        A-e = "move_next_word_end"
+        A-w = "move_next_long_word_start"
+        C-S-left = "extend_prev_word_start"
+        C-S-right = "extend_next_word_start"
+        A-S-left = "extend_prev_sub_word_start"
+        "#,
+    )?;
+
+    for case in [
+        ("#[a|]#bc def", "i<C-right>", "abc #[d|]#ef"),
+        ("#[a|]#bc def", "i<C-right>!", "abc !#[d|]#ef"),
+        ("#[a|]# b #(c|)# d", "i<C-right>", "a #[b|]# c #(d|)#"),
+        ("abc #[d|]#ef", "i<C-left>", "#[a|]#bc def"),
+        ("#[a|]#bcDef", "i<A-right>", "abc#[D|]#ef"),
+        ("#[a|]# bc", "i<A-e>", "a#[ |]#bc"),
+        ("#[e\u{301}|]# bc", "i<A-e>", "e\u{301}#[ |]#bc"),
+        ("#[a|]#-b c", "i<A-w>", "a-b #[c|]#"),
+        ("abc #[d|]#ef", "i<C-S-left>", "#[|abc ]#def"),
+        ("#[a|]#bc def", "i<C-S-right>", "#[abc d|]#ef"),
+        ("abc#[D|]#ef", "i<A-S-left>", "#[|abc]#Def"),
+        ("a b #[c|]#", "i<C-S-left><C-S-left>", "#[|a b ]#c"),
+    ] {
+        test_with_config(AppBuilder::new().with_config(config.clone()), case).await?;
+    }
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn word_motions_keep_block_cursor_selections() -> anyhow::Result<()> {
+    test(("#[a|]#bc def ghi", "2w", "abc #[def |]#ghi")).await?;
+    test(("#[a|]#bc def ghi", "v2w", "#[abc def |]#ghi")).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn insert_mode_cursor_position() -> anyhow::Result<()> {
     test(TestCase {
         in_text: String::new(),
