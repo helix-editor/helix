@@ -21,7 +21,10 @@ use unicode_segmentation::{Graphemes, UnicodeSegmentation};
 
 use helix_stdx::rope::{RopeGraphemes, RopeSliceExt};
 
-use crate::graphemes::{Grapheme, GraphemeStr};
+use crate::graphemes::{
+    ensure_grapheme_boundary_next, ensure_grapheme_boundary_prev, Grapheme, GraphemeStr,
+};
+use crate::line_ending::line_end_char_index;
 use crate::syntax::Highlight;
 use crate::text_annotations::TextAnnotations;
 use crate::{Position, RopeSlice};
@@ -169,6 +172,8 @@ impl Default for TextFormat {
     }
 }
 
+const BLOCK_CHARS: usize = 4096;
+
 #[derive(Debug)]
 pub struct DocumentFormatter<'t> {
     text_fmt: &'t TextFormat,
@@ -186,6 +191,8 @@ pub struct DocumentFormatter<'t> {
     inline_annotation_graphemes: Option<(Graphemes<'t>, Option<Highlight>)>,
 
     // softwrap specific
+    text: RopeSlice<'t>,
+    next_block: usize,
     /// The indentation of the current line
     /// Is set to `None` if the indentation level is not yet known
     /// because no non-whitespace graphemes have been encountered yet
@@ -211,12 +218,24 @@ impl<'t> DocumentFormatter<'t> {
         annotations: &'t TextAnnotations,
         char_idx: usize,
     ) -> Self {
-        // TODO divide long lines into blocks to avoid bad performance for long lines
-        let block_line_idx = text.char_to_line(char_idx.min(text.len_chars()));
-        let block_char_idx = text.line_to_char(block_line_idx);
+        let anchor = char_idx.min(text.len_chars());
+        let block_line_idx = text.char_to_line(anchor);
+        let line_start = text.line_to_char(block_line_idx);
+        // Each checkpoint starts at the first complete grapheme on or after
+        // a multiple of BLOCK_CHARS. Never put a line ending or EOF on a
+        // separate row just because the line length is an exact multiple.
+        let mut block_char_idx = line_start;
+        if text_fmt.soft_wrap && anchor - line_start >= BLOCK_CHARS {
+            let end = line_end_char_index(&text, block_line_idx);
+            let last = ensure_grapheme_boundary_prev(text, anchor.min(end - 1));
+            let boundary = line_start + (last - line_start) / BLOCK_CHARS * BLOCK_CHARS;
+            block_char_idx = ensure_grapheme_boundary_next(text, boundary);
+        }
         annotations.reset_pos(block_char_idx);
 
-        DocumentFormatter {
+        let mut formatter = DocumentFormatter {
+            text,
+            next_block: line_start + BLOCK_CHARS,
             text_fmt,
             annotations,
             visual_pos: Position { row: 0, col: 0 },
@@ -229,7 +248,20 @@ impl<'t> DocumentFormatter<'t> {
             word_i: 0,
             line_pos: block_line_idx,
             inline_annotation_graphemes: None,
+        };
+        if block_char_idx > line_start {
+            formatter.start_block();
         }
+        formatter
+    }
+
+    fn start_block(&mut self) {
+        // A grapheme can span multiple intervals. Keep the grid anchored
+        // to the physical line even when we had to move a boundary.
+        self.next_block += ((self.char_pos - self.next_block) / BLOCK_CHARS + 1) * BLOCK_CHARS;
+        self.indent_level = Some(0);
+        self.visual_pos.col = 0;
+        self.prepend_wrap_indicator();
     }
 
     fn next_inline_annotation_grapheme(
@@ -310,6 +342,10 @@ impl<'t> DocumentFormatter<'t> {
                 .virtual_lines_at(self.char_pos, self.visual_pos, self.line_pos);
         self.visual_pos.col = indent_carry_over as usize;
         self.visual_pos.row += 1 + virtual_lines;
+        self.prepend_wrap_indicator()
+    }
+
+    fn prepend_wrap_indicator(&mut self) -> usize {
         let mut i = 0;
         let mut word_width = 0;
         let wrap_indicator = UnicodeSegmentation::graphemes(&*self.text_fmt.wrap_indicator, true)
@@ -365,9 +401,29 @@ impl<'t> DocumentFormatter<'t> {
             return;
         }
 
+        if self.char_pos >= self.next_block {
+            if self.char_pos < line_end_char_index(&self.text, self.line_pos) {
+                self.visual_pos.row += 1 + self.annotations.virtual_lines_at(
+                    self.char_pos,
+                    self.visual_pos,
+                    self.line_pos,
+                );
+                self.start_block();
+                if !self.word_buf.is_empty() {
+                    return;
+                }
+            } else {
+                self.next_block = usize::MAX;
+            }
+        }
+
         loop {
             let mut col = self.visual_pos.col + word_width;
             let char_pos = self.char_pos + word_chars;
+            // Finish fitting the last grapheme before breaking the block.
+            if char_pos >= self.next_block && col <= self.text_fmt.viewport_width as usize {
+                return;
+            }
             match col.cmp(&(self.text_fmt.viewport_width as usize)) {
                 // The EOF char and newline chars are always selectable in helix. That means
                 // that wrapping happens "too-early" if a word fits a line perfectly. This
@@ -396,6 +452,9 @@ impl<'t> DocumentFormatter<'t> {
                 }
                 Ordering::Equal | Ordering::Greater => {
                     word_width = self.wrap_word();
+                    if char_pos >= self.next_block {
+                        return;
+                    }
                     col = self.visual_pos.col + word_width;
                 }
                 Ordering::Less => (),
@@ -474,6 +533,7 @@ impl<'t> Iterator for DocumentFormatter<'t> {
             self.visual_pos.col = 0;
             if !grapheme.is_virtual() {
                 self.line_pos += 1;
+                self.next_block = self.char_pos + BLOCK_CHARS;
             }
         } else {
             self.visual_pos.col += grapheme.width();
