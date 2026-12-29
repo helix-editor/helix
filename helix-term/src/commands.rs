@@ -32,7 +32,7 @@ use helix_core::{
     indent::{self, IndentStyle},
     line_ending::{get_line_ending_of_str, line_end_char_index},
     match_brackets,
-    movement::{self, move_vertically_visual, Direction},
+    movement::{self, move_vertically_visual, Direction, WordMotionTarget},
     object, pos_at_coords,
     regex::{self, Regex},
     search::{self},
@@ -1194,67 +1194,89 @@ fn goto_window_bottom(cx: &mut Context) {
     goto_window(cx, Align::Bottom)
 }
 
-fn move_word_impl<F>(cx: &mut Context, move_fn: F)
-where
-    F: Fn(RopeSlice, Range, usize) -> Range,
-{
+fn move_word_impl(cx: &mut Context, target: WordMotionTarget, behavior: Movement) {
     let count = cx.count();
+    let insert = cx.editor.mode() == Mode::Insert;
     let (view, doc) = current!(cx.editor);
     let text = doc.text().slice(..);
 
-    let selection = doc
-        .selection(view.id)
-        .clone()
-        .transform(|range| move_fn(text, range, count));
+    let selection = doc.selection(view.id).clone().transform(|range| {
+        if insert {
+            let cursor = range.cursor(text);
+            let pos = movement::word_boundary(text, cursor, count, target);
+            if behavior == Movement::Move {
+                return Range::point(pos);
+            }
+
+            // A single block represents the insertion point. Exclude the
+            // character to its right when extending backwards.
+            let anchor = if range.is_single_grapheme(text) {
+                cursor
+            } else {
+                range.anchor
+            };
+            return if pos <= anchor {
+                Range::new(anchor, pos)
+            } else {
+                Range::new(anchor, next_grapheme_boundary(text, pos))
+            };
+        }
+
+        let word = movement::word_move(text, range, count, target);
+        match behavior {
+            Movement::Move => word,
+            Movement::Extend => range.put_cursor(text, word.cursor(text), true),
+        }
+    });
     doc.set_selection(view.id, selection);
 }
 
 fn move_next_word_start(cx: &mut Context) {
-    move_word_impl(cx, movement::move_next_word_start)
+    move_word_impl(cx, WordMotionTarget::NextWordStart, Movement::Move)
 }
 
 fn move_prev_word_start(cx: &mut Context) {
-    move_word_impl(cx, movement::move_prev_word_start)
+    move_word_impl(cx, WordMotionTarget::PrevWordStart, Movement::Move)
 }
 
 fn move_prev_word_end(cx: &mut Context) {
-    move_word_impl(cx, movement::move_prev_word_end)
+    move_word_impl(cx, WordMotionTarget::PrevWordEnd, Movement::Move)
 }
 
 fn move_next_word_end(cx: &mut Context) {
-    move_word_impl(cx, movement::move_next_word_end)
+    move_word_impl(cx, WordMotionTarget::NextWordEnd, Movement::Move)
 }
 
 fn move_next_long_word_start(cx: &mut Context) {
-    move_word_impl(cx, movement::move_next_long_word_start)
+    move_word_impl(cx, WordMotionTarget::NextLongWordStart, Movement::Move)
 }
 
 fn move_prev_long_word_start(cx: &mut Context) {
-    move_word_impl(cx, movement::move_prev_long_word_start)
+    move_word_impl(cx, WordMotionTarget::PrevLongWordStart, Movement::Move)
 }
 
 fn move_prev_long_word_end(cx: &mut Context) {
-    move_word_impl(cx, movement::move_prev_long_word_end)
+    move_word_impl(cx, WordMotionTarget::PrevLongWordEnd, Movement::Move)
 }
 
 fn move_next_long_word_end(cx: &mut Context) {
-    move_word_impl(cx, movement::move_next_long_word_end)
+    move_word_impl(cx, WordMotionTarget::NextLongWordEnd, Movement::Move)
 }
 
 fn move_next_sub_word_start(cx: &mut Context) {
-    move_word_impl(cx, movement::move_next_sub_word_start)
+    move_word_impl(cx, WordMotionTarget::NextSubWordStart, Movement::Move)
 }
 
 fn move_prev_sub_word_start(cx: &mut Context) {
-    move_word_impl(cx, movement::move_prev_sub_word_start)
+    move_word_impl(cx, WordMotionTarget::PrevSubWordStart, Movement::Move)
 }
 
 fn move_prev_sub_word_end(cx: &mut Context) {
-    move_word_impl(cx, movement::move_prev_sub_word_end)
+    move_word_impl(cx, WordMotionTarget::PrevSubWordEnd, Movement::Move)
 }
 
 fn move_next_sub_word_end(cx: &mut Context) {
-    move_word_impl(cx, movement::move_next_sub_word_end)
+    move_word_impl(cx, WordMotionTarget::NextSubWordEnd, Movement::Move)
 }
 
 fn goto_para_impl<F>(cx: &mut Context, move_fn: F)
@@ -1593,68 +1615,52 @@ fn should_open_url_externally(url: &Url) -> bool {
     matches!(is_binary, Ok(true))
 }
 
-fn extend_word_impl<F>(cx: &mut Context, extend_fn: F)
-where
-    F: Fn(RopeSlice, Range, usize) -> Range,
-{
-    let count = cx.count();
-    let (view, doc) = current!(cx.editor);
-    let text = doc.text().slice(..);
-
-    let selection = doc.selection(view.id).clone().transform(|range| {
-        let word = extend_fn(text, range, count);
-        let pos = word.cursor(text);
-        range.put_cursor(text, pos, true)
-    });
-    doc.set_selection(view.id, selection);
-}
-
 fn extend_next_word_start(cx: &mut Context) {
-    extend_word_impl(cx, movement::move_next_word_start)
+    move_word_impl(cx, WordMotionTarget::NextWordStart, Movement::Extend)
 }
 
 fn extend_prev_word_start(cx: &mut Context) {
-    extend_word_impl(cx, movement::move_prev_word_start)
+    move_word_impl(cx, WordMotionTarget::PrevWordStart, Movement::Extend)
 }
 
 fn extend_next_word_end(cx: &mut Context) {
-    extend_word_impl(cx, movement::move_next_word_end)
+    move_word_impl(cx, WordMotionTarget::NextWordEnd, Movement::Extend)
 }
 
 fn extend_prev_word_end(cx: &mut Context) {
-    extend_word_impl(cx, movement::move_prev_word_end)
+    move_word_impl(cx, WordMotionTarget::PrevWordEnd, Movement::Extend)
 }
 
 fn extend_next_long_word_start(cx: &mut Context) {
-    extend_word_impl(cx, movement::move_next_long_word_start)
+    move_word_impl(cx, WordMotionTarget::NextLongWordStart, Movement::Extend)
 }
 
 fn extend_prev_long_word_start(cx: &mut Context) {
-    extend_word_impl(cx, movement::move_prev_long_word_start)
+    move_word_impl(cx, WordMotionTarget::PrevLongWordStart, Movement::Extend)
 }
 
 fn extend_prev_long_word_end(cx: &mut Context) {
-    extend_word_impl(cx, movement::move_prev_long_word_end)
+    move_word_impl(cx, WordMotionTarget::PrevLongWordEnd, Movement::Extend)
 }
 
 fn extend_next_long_word_end(cx: &mut Context) {
-    extend_word_impl(cx, movement::move_next_long_word_end)
+    move_word_impl(cx, WordMotionTarget::NextLongWordEnd, Movement::Extend)
 }
 
 fn extend_next_sub_word_start(cx: &mut Context) {
-    extend_word_impl(cx, movement::move_next_sub_word_start)
+    move_word_impl(cx, WordMotionTarget::NextSubWordStart, Movement::Extend)
 }
 
 fn extend_prev_sub_word_start(cx: &mut Context) {
-    extend_word_impl(cx, movement::move_prev_sub_word_start)
+    move_word_impl(cx, WordMotionTarget::PrevSubWordStart, Movement::Extend)
 }
 
 fn extend_prev_sub_word_end(cx: &mut Context) {
-    extend_word_impl(cx, movement::move_prev_sub_word_end)
+    move_word_impl(cx, WordMotionTarget::PrevSubWordEnd, Movement::Extend)
 }
 
 fn extend_next_sub_word_end(cx: &mut Context) {
-    extend_word_impl(cx, movement::move_next_sub_word_end)
+    move_word_impl(cx, WordMotionTarget::NextSubWordEnd, Movement::Extend)
 }
 
 /// Separate branch to find_char designed only for `<ret>` char.
