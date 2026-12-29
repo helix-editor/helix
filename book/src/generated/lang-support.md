@@ -207,6 +207,7 @@
 | ocaml-interface | ✓ |  |  |  |  | `ocamllsp` |
 | odin | ✓ | ✓ | ✓ |  |  | `ols` |
 | ohm | ✓ | ✓ | ✓ |  |  |  |
+| opam | ✓ | ✓ | ✓ | ✓ | ✓ |  |
 | opencl | ✓ | ✓ | ✓ |  |  | `clangd` |
 | openscad | ✓ |  |  |  |  | `openscad-lsp` |
 | org | ✓ |  |  |  |  |  |

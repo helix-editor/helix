@@ -1614,6 +1614,32 @@ formatter = { command = "dune", args = ["format-dune-file"] }
 '"' = '"'
 
 [[language]]
+name = "opam"
+scope = "source.opam"
+injection-regex = "opam"
+file-types = [
+  "opam",
+  { glob = "opam" },
+  { glob = "*.opam.locked" },
+  { glob = "opam.locked" },
+  { glob = "*.opam.template" },
+  { glob = "opam.template" },
+]
+comment-tokens = "#"
+block-comment-tokens = { start = "(*", end = "*)" }
+indent = { tab-width = 2, unit = "  " }
+
+[language.auto-pairs]
+'(' = ')'
+'{' = '}'
+'[' = ']'
+'"' = '"'
+
+[[grammar]]
+name = "opam"
+source = { git = "https://github.com/tmcgilchrist/tree-sitter-opam", rev = "274979e341a7d6495dfeb212b98b35486391fd5a" }
+
+[[language]]
 name = "lua"
 injection-regex = "lua"
 scope = "source.lua"
