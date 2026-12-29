@@ -110,6 +110,7 @@ omnisharp = { command = "OmniSharp", args = [ "--languageserver" ] }
 openscad-lsp = { command = "openscad-lsp", args = ["--stdio"] }
 pasls = { command = "pasls", args = [] }
 pbkit = { command = "pb", args = [ "lsp" ] }
+perl-lsp = { command = "perl-lsp" }
 perlnavigator = { command = "perlnavigator", args= ["--stdio"] }
 pest-language-server = { command = "pest-language-server" }
 pkl-lsp = { command = "pkl-lsp" }
@@ -1950,7 +1951,7 @@ file-types =[
 ]
 shebangs = ["perl"]
 comment-token = "#"
-language-servers = [ "perlnavigator" ]
+language-servers = [ "perl-lsp", "perlnavigator" ]
 indent = { tab-width = 2, unit = "  " }
 
 [[grammar]]
