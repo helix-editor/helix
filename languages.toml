@@ -133,6 +133,8 @@ rescript-language-server = { command = "rescript-language-server", args = ["--st
 ripple-lsp = { command = "ripple-language-server", args = ["--stdio"] }
 robotcode = { command = "robotcode", args = ["language-server", "--stdio"] }
 robotframework_ls = { command = "robotframework_ls" }
+roc-language-server = { command = "roc_language_server" }
+roc-ls = { command = "roc", args = ["experimental-lsp"] }
 ron-lsp = { command = "ron-lsp" }
 roslyn-language-server = { command = "roslyn-language-server", args = ["--stdio", "--autoLoadProjects"] }
 ruff = { command = "ruff", args = ["server"] }
@@ -5655,3 +5657,18 @@ comment-tokens = ["REM", "::"]
 [[grammar]]
 name = "batch"
 source = { git = "https://github.com/wharflab/tree-sitter-batch", rev = "5fc5f54267ef9a78e7a5319b80e092194252aabf" }
+
+[[language]]
+name = "roc"
+scope = "source.roc"
+injection-regex = "roc"
+file-types = ["roc"]
+shebangs = ["roc"]
+comment-tokens = ["#", "##"]
+indent = { tab-width = 4, unit = "    " }
+formatter = { command = "roc", args = ["fmt", "--stdin"] }
+language-servers = ["roc-ls", "roc-language-server"]
+
+[[grammar]]
+name = "roc"
+source = { git = "https://github.com/faldor20/tree-sitter-roc", rev = "49c5144fee5689d1794c009e219597a154c15c54" }
