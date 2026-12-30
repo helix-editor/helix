@@ -26,6 +26,9 @@ below.
 2. If you are testing the grammar locally, you can use the `source.path` key
    with an absolute path to the grammar. However, before submitting a pull
    request, make sure to switch to using `source.git`.
+3. When you add, change, or remove a grammar source, run
+   `./nix/update-grammars` from the repository root (requires Nix and `jq`).
+   Include the updated `nix/grammar-sources.json` in your pull request.
 
 ## Queries
 

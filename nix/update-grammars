@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Run after changing grammar sources in languages.toml. Requires Nix and jq.
+set -euo pipefail
+cd "$(dirname "$0")"
+tmp=$(mktemp grammar-sources.json.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+nix --extra-experimental-features 'nix-command flakes' eval \
+  --impure --json --file grammar-sources.nix updatedLock | jq -S . > "$tmp"
+chmod 644 "$tmp"
+mv "$tmp" grammar-sources.json

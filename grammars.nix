@@ -2,28 +2,16 @@
   stdenv,
   lib,
   runCommand,
+  fetchFromGitHub,
+  fetchgit,
   tree-sitter,
   includeGrammarIf ? _: true,
   grammarOverlays ? [ ],
   ...
 }:
 let
-  languagesConfig = builtins.fromTOML (builtins.readFile ./languages.toml);
-  isGitGrammar =
-    grammar:
-    builtins.hasAttr "source" grammar
-    && builtins.hasAttr "git" grammar.source
-    && builtins.hasAttr "rev" grammar.source;
-  isGitHubGrammar = grammar: lib.hasPrefix "https://github.com" grammar.source.git;
-  toGitHubFetcher =
-    url:
-    let
-      match = builtins.match "https://github\\.com/([^/]*)/([^/]*)/?" url;
-    in
-    {
-      owner = builtins.elemAt match 0;
-      repo = builtins.elemAt match 1;
-    };
+  inherit (import ./nix/grammar-sources.nix) languagesConfig gitGrammars fetchArgs;
+  lock = lib.importJSON ./nix/grammar-sources.json;
   # If `use-grammars.only` is set, use only those grammars.
   # If `use-grammars.except` is set, use all other grammars.
   # Otherwise use all grammars.
@@ -35,42 +23,40 @@ let
       !(builtins.elem grammar.name languagesConfig.use-grammars.except)
     else
       true;
-  grammarsToUse = builtins.filter useGrammar languagesConfig.grammar;
-  gitGrammars = builtins.filter isGitGrammar grammarsToUse;
   buildGrammar =
     grammar:
     let
-      gh = toGitHubFetcher grammar.source.git;
-      sourceGit = builtins.fetchTree {
-        type = "git";
-        url = grammar.source.git;
-        rev = grammar.source.rev;
-        ref = grammar.source.ref or "HEAD";
-        shallow = true;
+      inherit (grammar) name source;
+      locked = lock.${name} or { };
+      args = fetchArgs source;
+      common = {
+        # Reuse source paths already fetched by builtins.fetchTree.
+        name = "source";
+        hash = locked.narHash;
+        inherit (source) rev;
       };
-      sourceGitHub = builtins.fetchTree {
-        type = "github";
-        owner = gh.owner;
-        repo = gh.repo;
-        inherit (grammar.source) rev;
-      };
-      source = if isGitHubGrammar grammar then sourceGitHub else sourceGit;
-      # `buildGrammar` errors if the version doesn't match `tree-sitter.json`
-      treeSitterJSON = "${source}/${grammar.source.subpath or "."}/tree-sitter.json";
-      srcVersion =
-        if builtins.pathExists treeSitterJSON then
-          (lib.importJSON treeSitterJSON).metadata.version or "0"
+      src =
+        if args.type == "github" then
+          fetchFromGitHub (common // { inherit (args) owner repo; })
         else
-          "0";
+          fetchgit (
+            common
+            // {
+              inherit (args) url;
+              fetchSubmodules = false;
+            }
+          );
     in
-    # see https://github.com/NixOS/nixpkgs/blob/79a616fd724cfc5c3ea28d5ca6d1355d196b07e9/pkgs/by-name/tr/tree-sitter/grammars/build-grammar.nix
-    tree-sitter.passthru.buildGrammar {
-      language = grammar.name;
-      version = "${srcVersion}+${source.shortRev}";
-      src = source;
-      location = grammar.source.subpath or null;
-    };
-  grammarsToBuild = builtins.filter includeGrammarIf gitGrammars;
+    if locked.source or null != source then
+      throw "Missing or outdated Nix grammar source for ${name}. Run ./nix/update-grammars."
+    else
+      tree-sitter.passthru.buildGrammar {
+        language = name;
+        version = "${locked.version}+${builtins.substring 0 7 source.rev}";
+        inherit src;
+        location = source.subpath or null;
+      };
+  grammarsToBuild = builtins.filter (g: useGrammar g && includeGrammarIf g) gitGrammars;
   builtGrammars = builtins.map (grammar: {
     inherit (grammar) name;
     value = buildGrammar grammar;
