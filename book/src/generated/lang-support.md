@@ -215,7 +215,7 @@
 | passwd | ✓ |  |  |  |  |  |
 | pem | ✓ |  |  |  |  |  |
 | penrose | ✓ | ✓ |  |  |  |  |
-| perl | ✓ | ✓ | ✓ | ✓ | ✓ | `perlnavigator` |
+| perl | ✓ | ✓ | ✓ | ✓ | ✓ | `perl-lsp`, `perlnavigator` |
 | pest | ✓ | ✓ | ✓ |  |  | `pest-language-server` |
 | php | ✓ | ✓ | ✓ | ✓ | ✓ | `intelephense` |
 | php-only | ✓ |  |  | ✓ |  |  |
