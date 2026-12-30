@@ -6,7 +6,7 @@
 "attribute"                       = "clay"
 "comment"                         = { fg = "tx5", modifiers = ["italic"] }
 "constant"                        = "tx2"
-"constant.builtin"                = "fern"
+"constant.builtin"                = "tx2"
 "constant.character"              = "teal"
 "constant.character.escape"       = "iris"
 "constant.numeric"                = "teal"
@@ -33,7 +33,7 @@
 "string.special.url"              = { fg = "teal", modifiers = ["underlined"] }
 "tag"                             = "moss"
 "tag.attribute"                   = "clay"
-"tag.delimiter"                   = "tx3"
+"tag.delimiter"                   = "tx"
 "type"                            = "fern"
 "type.builtin"                    = "fern"
 "type.enum.variant"               = "clay"
@@ -44,7 +44,7 @@
 
 # ── Markup ────────────────────────────────────────────────────────────────────
 
-"markup.bold"                     = { modifiers = ["bold"] }
+"markup.bold"                     = { fg = "tx2", modifiers = ["bold"] }
 "markup.heading"                  = { fg = "tx", modifiers = ["bold"] }
 "markup.heading.1"                = { fg = "tx", modifiers = ["bold"] }
 "markup.heading.2"                = { fg = "tx2", modifiers = ["bold"] }
@@ -53,7 +53,7 @@
 "markup.heading.5"                = { fg = "tx3" }
 "markup.heading.6"                = { fg = "tx4" }
 "markup.heading.marker"           = "tx4"
-"markup.italic"                   = { modifiers = ["italic"] }
+"markup.italic"                   = { fg = "tx3", modifiers = ["italic"] }
 "markup.link.label"               = "amber"
 "markup.link.text"                = "amber"
 "markup.link.url"                 = { fg = "teal", modifiers = ["underlined"] }
@@ -69,7 +69,7 @@
 
 # ── Diff ──────────────────────────────────────────────────────────────────────
 
-"diff.delta"                      = "amber"
+"diff.delta"                      = "clay"
 "diff.delta.moved"                = "iris"
 "diff.minus"                      = "ember"
 "diff.plus"                       = "moss"
