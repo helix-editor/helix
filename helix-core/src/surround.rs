@@ -72,7 +72,7 @@ fn find_nth_closest_pairs_ts(
         }
 
         // In case found brackets are partially inside current selection.
-        if range.from() < opening || closing < range.to() - 1 {
+        if range.from() < opening || closing < range.to().saturating_sub(1).max(range.from()) {
             closing = next_grapheme_boundary(text, closing);
         } else {
             skip -= 1;
@@ -479,6 +479,27 @@ mod test {
             find_nth_closest_pairs_pos(None, doc.slice(..), selection.primary(), 1),
             Err(Error::PairNotFound)
         )
+    }
+
+    #[test]
+    fn test_find_nth_closest_pairs_ts_point_at_doc_start() {
+        let loader = crate::config::default_lang_loader();
+        let lang = loader.language_for_name("rust").unwrap();
+        let text = RopeSlice::from("{}");
+        let syntax = Syntax::new(text, lang, &loader).unwrap();
+
+        assert_eq!(
+            find_nth_closest_pairs_pos(Some(&syntax), text, Range::point(0), 1),
+            Ok((0, 1))
+        );
+
+        let text = RopeSlice::from("{};");
+        let syntax = Syntax::new(text, lang, &loader).unwrap();
+
+        assert_eq!(
+            find_nth_closest_pairs_pos(Some(&syntax), text, Range::point(2), 1),
+            Err(Error::PairNotFound)
+        );
     }
 
     #[test]
