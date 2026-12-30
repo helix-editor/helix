@@ -290,7 +290,7 @@ impl SnippetRender<'_> {
             }
             elaborate::TabstopKind::Choice { choices } if !choices.is_empty() => {
                 let first = choices[0].clone();
-                self.push_str(&first, false);
+                self.push_multiline_str(&first);
                 self.off
             }
             _ => start,
@@ -335,6 +335,22 @@ mod tests {
     #[test]
     fn choice_inserts_first_option() {
         assert_eq!(inserted("\n", "${1|one,two|} $2", 0), "one \n");
+    }
+
+    /// A choice is rendered like placeholder text: later lines get the
+    /// current indentation, just as they do for `${1:a\nb}`.
+    #[test]
+    fn multiline_choice_indents_later_lines() {
+        assert_eq!(inserted("  \n", "${1:a\nb} $2", 2), "  a\n  b \n");
+        assert_eq!(inserted("  \n", "${1|a\nb,c|} $2", 2), "  a\n  b \n");
+    }
+
+    /// Leading whitespace of a choice at the start of a line is indentation
+    /// and is normalized to the indent style, like placeholder text.
+    #[test]
+    fn choice_leading_tab_at_line_start_is_normalized() {
+        assert_eq!(inserted("\n", "${1:\tx} $2", 0), "    x \n");
+        assert_eq!(inserted("\n", "${1|\tx,y|} $2", 0), "    x \n");
     }
 
     fn assert_snippet(snippet: &str, expect: &str, tabstops: &[Tabstop]) {
