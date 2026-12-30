@@ -254,10 +254,19 @@ mod external {
                 },
                 #[cfg(feature = "term")]
                 Self::Termcode => Err(ClipboardError::ReadingNotSupported),
-                Self::Custom(command_provider) => {
-                    execute_command(&command_provider.yank, None, true)?
-                        .ok_or(ClipboardError::MissingStdout)
-                }
+                Self::Custom(command_provider) => match clipboard_type {
+                    ClipboardType::Clipboard => {
+                        execute_command(&command_provider.yank, None, true)?
+                            .ok_or(ClipboardError::MissingStdout)
+                    }
+                    ClipboardType::Selection => {
+                        if let Some(cmd) = &command_provider.yank_primary {
+                            execute_command(cmd, None, true)?.ok_or(ClipboardError::MissingStdout)
+                        } else {
+                            Ok(String::new())
+                        }
+                    }
+                },
                 Self::None => Err(ClipboardError::ReadingNotSupported),
             }
         }
@@ -473,6 +482,76 @@ mod external {
             Ok(Some(String::from_utf8(output.stdout)?))
         } else {
             Ok(None)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn echo_command(text: &'static str) -> Command {
+            #[cfg(windows)]
+            {
+                Command {
+                    command: Cow::Borrowed("cmd"),
+                    args: Cow::Owned(vec![
+                        Cow::Borrowed("/C"),
+                        Cow::Borrowed("echo"),
+                        Cow::Borrowed(text),
+                    ]),
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                Command {
+                    command: Cow::Borrowed("printf"),
+                    args: Cow::Owned(vec![Cow::Borrowed("%s"), Cow::Borrowed(text)]),
+                }
+            }
+        }
+
+        #[test]
+        fn custom_provider_selection_uses_yank_primary() {
+            let provider = ClipboardProvider::Custom(CommandProvider {
+                yank: echo_command("clipboard"),
+                paste: echo_command("unused"),
+                yank_primary: Some(echo_command("primary")),
+                paste_primary: None,
+            });
+
+            assert_eq!(
+                provider
+                    .get_contents(&ClipboardType::Clipboard)
+                    .unwrap()
+                    .trim(),
+                "clipboard"
+            );
+            assert_eq!(
+                provider
+                    .get_contents(&ClipboardType::Selection)
+                    .unwrap()
+                    .trim(),
+                "primary"
+            );
+        }
+
+        #[test]
+        fn custom_provider_selection_without_yank_primary_returns_empty() {
+            let nonexistent = Command {
+                command: Cow::Borrowed("helix-nonexistent-clipboard-command"),
+                args: Cow::Borrowed(&[]),
+            };
+            let provider = ClipboardProvider::Custom(CommandProvider {
+                yank: nonexistent.clone(),
+                paste: nonexistent,
+                yank_primary: None,
+                paste_primary: None,
+            });
+
+            assert_eq!(
+                provider.get_contents(&ClipboardType::Selection).unwrap(),
+                ""
+            );
         }
     }
 }
