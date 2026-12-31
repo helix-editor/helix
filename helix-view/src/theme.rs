@@ -336,6 +336,11 @@ fn build_theme_values(
         .unwrap_or_default();
     // remove inherits from value to prevent errors
     let _ = values.remove("inherits");
+    values.entry("diagnostic").or_insert_with(|| {
+        Value::Table(toml::toml! {
+            underline = { color = "yellow", style = "line" }
+        })
+    });
     styles.reserve(values.len());
     scopes.reserve(values.len());
     highlights.reserve(values.len());
@@ -670,6 +675,39 @@ impl TryFrom<Value> for ThemePalette {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_diagnostic_style_uses_an_underline() {
+        let theme = Theme::from(Value::Table(toml::toml! {
+            "ui.cursor" = { bg = "yellow" }
+            "ui.selection" = { bg = "blue" }
+            "diagnostic.error" = "red"
+        }));
+
+        let fallback = theme.find_highlight("diagnostic").unwrap();
+        assert_eq!(
+            theme.highlight(fallback),
+            Style::default()
+                .underline_color(Color::Yellow)
+                .underline_style(UnderlineStyle::Line)
+        );
+        assert_eq!(theme.find_highlight("diagnostic.warning"), Some(fallback));
+        let error = theme.find_highlight("diagnostic.error").unwrap();
+        assert_eq!(theme.highlight(error), Style::default().fg(Color::Red));
+        assert!(theme
+            .find_highlight_exact("diagnostic.deprecated")
+            .is_none());
+    }
+
+    #[test]
+    fn explicit_diagnostic_style_takes_precedence() {
+        let theme = Theme::from(Value::Table(toml::toml! {
+            diagnostic = "green"
+        }));
+
+        let warning = theme.find_highlight("diagnostic.warning").unwrap();
+        assert_eq!(theme.highlight(warning), Style::default().fg(Color::Green));
+    }
 
     #[test]
     fn test_parse_style_string() {

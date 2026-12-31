@@ -360,14 +360,8 @@ impl EditorView {
         use helix_core::diagnostic::{DiagnosticTag, Range, Severity};
         let get_scope_of = |scope| {
             theme
-                .find_highlight_exact(scope)
-                // get one of the themes below as fallback values
-                .or_else(|| theme.find_highlight_exact("diagnostic"))
-                .or_else(|| theme.find_highlight_exact("ui.cursor"))
-                .or_else(|| theme.find_highlight_exact("ui.selection"))
-                .expect(
-                    "at least one of the following scopes must be defined in the theme: `diagnostic`, `ui.cursor`, or `ui.selection`",
-                )
+                .find_highlight(scope)
+                .expect("themes always define a diagnostic fallback")
         };
 
         // Diagnostic tags
