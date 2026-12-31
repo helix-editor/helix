@@ -858,7 +858,7 @@ args = { console = "internalConsole", attachCommands = [ "platform select remote
 
 [[grammar]]
 name = "c3"
-source = { git = "https://github.com/c3lang/tree-sitter-c3", rev = "15d3502510af0a6c888c663ec8d6aca8791216ce" }
+source = { git = "https://github.com/c3lang/tree-sitter-c3", rev = "c2545c2817e5c43a2caf1a7c455ce86737eb3959" }
 
 [[language]]
 name = "cel"
