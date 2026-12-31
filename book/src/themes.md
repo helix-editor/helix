@@ -374,7 +374,7 @@ These scopes are used for theming the editor interface:
 | `info.diagnostic.inline`          | The inline diagnostic for the warning severity                                                 |
 | `hint`                            | Diagnostics hint (gutter)                                                                      |
 | `hint.diagnostic.inline`          | The inline diagnostic for the hint severity                                                    |
-| `diagnostic`                      | Diagnostics fallback style (editing area)                                                      |
+| `diagnostic`                      | Diagnostics fallback style (editing area). Defaults to a yellow underline.                     |
 | `diagnostic.hint`                 | Diagnostics hint (editing area)                                                                |
 | `diagnostic.info`                 | Diagnostics info (editing area)                                                                |
 | `diagnostic.warning`              | Diagnostics warning (editing area)                                                             |
