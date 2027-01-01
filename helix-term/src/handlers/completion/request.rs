@@ -25,8 +25,8 @@ use crate::handlers::completion::{
     handle_response, replace_completions, show_completion, CompletionItems,
 };
 use crate::job::{dispatch, dispatch_blocking};
-use crate::ui;
 use crate::ui::editor::InsertEvent;
+use crate::ui::{self, agent::Agent};
 
 use super::word;
 
@@ -194,6 +194,7 @@ fn request_completions(
     let text = doc.text();
     let trigger_text = text.slice(..cursor);
 
+    let is_agent_prompt = doc.is_agent_prompt();
     let mut seen_language_servers = HashSet::new();
     let language_servers: Vec<_> = doc
         .language_servers_with_feature(LanguageServerFeature::Completion)
@@ -240,21 +241,27 @@ fn request_completions(
             savepoint.clone(),
         ));
     }
-    if let Some(path_completion_request) = path_completion(
-        doc.selection(view.id).clone(),
-        doc,
-        handle.clone(),
-        savepoint.clone(),
-    ) {
-        requests.spawn_blocking(path_completion_request);
-    }
-    if let Some(word_completion_request) =
-        word::completion(editor, trigger, handle.clone(), savepoint)
-    {
-        requests.spawn_blocking(word_completion_request);
+    let ui = compositor.find::<ui::EditorView>().unwrap();
+    if is_agent_prompt {
+        if let Some(request) = ui.agent.complete(editor, handle.clone(), savepoint) {
+            requests.spawn_blocking(request);
+        }
+    } else {
+        if let Some(path_completion_request) = path_completion(
+            doc.selection(view.id).clone(),
+            doc,
+            handle.clone(),
+            savepoint.clone(),
+        ) {
+            requests.spawn_blocking(path_completion_request);
+        }
+        if let Some(word_completion_request) =
+            word::completion(editor, trigger, handle.clone(), savepoint)
+        {
+            requests.spawn_blocking(word_completion_request);
+        }
     }
 
-    let ui = compositor.find::<ui::EditorView>().unwrap();
     ui.last_insert.1.push(InsertEvent::RequestCompletion);
     let handle_ = handle.clone();
     let request_completions = async move {
@@ -338,13 +345,21 @@ fn request_completions_from_language_server(
     }
 }
 
-pub fn request_incomplete_completion_list(editor: &mut Editor, handle: TaskHandle) {
+pub fn request_incomplete_completion_list(editor: &mut Editor, agent: &Agent, handle: TaskHandle) {
     let handler = &mut editor.handlers.completions;
     let mut requests = JoinSet::new();
     let mut savepoint = None;
     for (&provider, context) in &handler.active_completions {
         if !context.is_incomplete {
             continue;
+        }
+        if provider == CompletionProvider::Agent {
+            let (view, doc) = current!(editor);
+            let savepoint = doc.savepoint(view);
+            if let Some(request) = agent.complete(editor, handle.clone(), savepoint) {
+                requests.spawn_blocking(request);
+            }
+            break;
         }
         let CompletionProvider::Lsp(ls_id) = provider else {
             log::error!("non-lsp incomplete completion lists");

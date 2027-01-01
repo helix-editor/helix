@@ -48,7 +48,7 @@ pub struct EditorView {
     spinners: ProgressSpinners,
     pub(super) file_tree: FileTree,
     pub(super) terminal: Terminal,
-    pub(super) agent: Agent,
+    pub(crate) agent: Agent,
     /// Tracks if the terminal window is focused by reaction to terminal focus events
     terminal_focused: bool,
 }
@@ -1602,6 +1602,21 @@ impl Component for EditorView {
                 }
 
                 let is_waiting = self.on_next_key.is_some() || !self.keymaps.pending().is_empty();
+                if !is_waiting && key == key!(Enter) && self.agent.sends_with_enter(cx.editor) {
+                    if let Some(completion) = &mut self.completion {
+                        if self.agent.is_typed_out(cx.editor) && !completion.has_selection() {
+                            self.clear_completion(cx.editor);
+                        } else if !completion.has_selection() {
+                            // the best match is accepted below
+                            let mut cx = Context {
+                                editor: cx.editor,
+                                jobs: cx.jobs,
+                                scroll: None,
+                            };
+                            completion.handle_event(&Event::Key(key!(Down)), &mut cx);
+                        }
+                    }
+                }
                 if !is_waiting
                     && self.completion.is_none()
                     && self.agent.handle_special_key(cx.editor, key)

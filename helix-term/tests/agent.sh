@@ -14,7 +14,7 @@ say() { update '"agent_message_chunk","messageId":"'"$1"'","content":{"type":"te
 options() {
     printf '{"configOptions":[{"id":"mode","name":"Mode","category":"mode","type":"select",'
     printf '"currentValue":"%s","options":[{"value":"ask","name":"Ask first"},' "$mode"
-    printf '{"value":"free","name":"Free"}]}],%s}' "$session"
+    printf '{"value":"free","name":"Free"},{"value":"bypass","name":"Everything"}]}],%s}' "$session"
 }
 
 while IFS= read -r line; do
@@ -27,7 +27,10 @@ while IFS= read -r line; do
     *'"method":"session/new"'*)
         # the message can be sent before this
         sleep 0.1
-        reply "$id" "$(options)" ;;
+        reply "$id" "$(options)"
+        commands='{"name":"compact","description":"Shorten it","input":{"hint":"[what to keep]"}}'
+        commands=$commands',{"name":"mode","description":"Not this one","input":null}'
+        update '"available_commands_update","availableCommands":['"$commands"']' ;;
     *'"method":"session/set_config_option"'*)
         mode=${line#*\"value\":\"}
         mode=${mode%%\"*}
@@ -60,6 +63,12 @@ while IFS= read -r line; do
     *'"method":"session/prompt"'*crash*)
         echo 'it broke' >&2
         exit 1 ;;
+    *'"method":"session/prompt"'*/compact*)
+        update '"usage_update","used":24500,"size":1000000'
+        # some agents say it twice
+        say "a$id" 'Shorter'
+        say "b$id" 'Shorter\n\n'
+        reply "$id" '{"stopReason":"end_turn"}' ;;
     *'"method":"session/prompt"'*)
         # this is unknown to Helix
         update '"something_new","x":1'

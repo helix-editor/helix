@@ -7,6 +7,7 @@
 //! What the agent sends is handled in [`Agent::sync`], which is called before each frame.
 
 mod client;
+pub(crate) mod completion;
 mod message;
 mod permission;
 mod protocol;
@@ -30,14 +31,20 @@ use serde_json::{json, Value};
 use crate::{
     commands::{self, typed::reload_document},
     compositor::Compositor,
-    ctrl, key,
+    ctrl, job, key, shift,
     ui::{overlay::overlaid, EditorView, Picker, PickerColumn},
 };
 
 use client::{Client, Message};
+use completion::Files;
 use permission::Permission;
-use protocol::{ConfigChoice, ConfigOption, NewSession, PermissionRequest, SessionUpdate, Update};
+use protocol::{
+    Command, ConfigChoice, ConfigOption, NewSession, PermissionRequest, SessionUpdate, Update,
+};
 use transcript::Transcript;
+
+/// The command that starts a new conversation.
+const CLEAR_COMMAND: &str = "clear";
 
 const INSTALL_HINT: &str = "npm install -g @agentclientprotocol/claude-agent-acp";
 const TRUST_HINT: &str =
@@ -166,8 +173,8 @@ pub fn ask_permission(compositor: &mut Compositor, editor: &mut Editor) {
     }
 }
 
-/// Opens a picker with the options of the session.
-pub fn pick_option(compositor: &mut Compositor, editor: &mut Editor) {
+/// Opens a picker with the options of the session, or with the values of only one of them.
+pub fn pick_option(compositor: &mut Compositor, editor: &mut Editor, id: Option<&str>) {
     struct Item {
         option: ConfigOption,
         choice: ConfigChoice,
@@ -180,6 +187,7 @@ pub fn pick_option(compositor: &mut Compositor, editor: &mut Editor) {
     let options = session.map_or(&[][..], |session| &session.options);
     let items: Vec<_> = options
         .iter()
+        .filter(|option| id.is_none_or(|id| option.id == id))
         .flat_map(|option| {
             option.choices().map(|choice| Item {
                 option: option.clone(),
@@ -245,13 +253,14 @@ struct Session {
     /// Not there until the agent is ready.
     id: Option<String>,
     options: Vec<ConfigOption>,
+    commands: Vec<Command>,
     /// A message that was sent before the agent was ready.
     unsent: Option<Vec<Value>>,
     /// Whether it works on an answer.
     is_running: bool,
     permissions: VecDeque<PendingPermission>,
-    /// The part of the context window that is used, in percent.
-    usage: Option<u64>,
+    /// The number of tokens in the context window, and how many fit into it.
+    usage: Option<(u64, u64)>,
 }
 
 impl Session {
@@ -265,6 +274,7 @@ impl Session {
             name: "Agent".into(),
             id: None,
             options: Vec::new(),
+            commands: Vec::new(),
             unsent: None,
             is_running: false,
             permissions: VecDeque::new(),
@@ -305,30 +315,67 @@ impl Session {
         self.request(request, "session/set_config_option", params);
     }
 
-    /// What is shown in the statusline.
-    fn status(&self) -> String {
+    /// What the agent does and what can be done about it, for the statusline of the conversation.
+    fn state(&self) -> String {
         let state = if !self.permissions.is_empty() {
-            Some("asks for permission")
-        } else if self.id.is_none() {
-            Some("starting")
+            "asks for permission, Enter in normal mode answers"
         } else if self.is_running {
-            Some("working")
+            "working, Ctrl-c stops"
+        } else if self.id.is_none() {
+            "starting"
         } else {
-            None
+            "/ for commands and settings, @ for files"
         };
-        let mode = self
-            .options
-            .iter()
-            .find(|option| option.category.as_deref() == Some("mode"));
-        let mode = mode.and_then(|mode| {
-            let mut choices = mode.choices();
-            choices.find(|choice| mode.is_current(choice))
-        });
-        let mut parts = vec![self.name.clone()];
-        parts.extend(state.map(String::from));
-        parts.extend(mode.map(|mode| mode.name.clone()));
-        parts.extend(self.usage.map(|usage| format!("{usage}% of context")));
+        format!("{} | {state}", self.name)
+    }
+
+    /// The settings that matter most and how full the context is, for the statusline of the message.
+    fn settings(&self) -> String {
+        let mut parts = Vec::new();
+        for category in ["mode", "model", "thought_level"] {
+            let is_category = |option: &&ConfigOption| option.category.as_deref() == Some(category);
+            let option = self.options.iter().find(is_category);
+            let Some((option, choice)) =
+                option.and_then(|option| Some((option, option.current()?)))
+            else {
+                continue;
+            };
+            let is_default = choice.value == "default";
+            match category {
+                "thought_level" if is_default => (),
+                "thought_level" => parts.push(format!("{} {}", option.name, choice.name)),
+                // the description says which one that is
+                "model" if is_default => {
+                    let description = choice.description.as_deref().unwrap_or(&choice.name);
+                    let name = description.split('·').next().unwrap_or_default();
+                    parts.push(name.trim().into());
+                }
+                _ => parts.push(choice.name.clone()),
+            }
+        }
+        // it's the first one to get cut off if there isn't enough room otherwise
+        if let Some((used, size)) = self.usage {
+            let percent = (used * 100).checked_div(size).unwrap_or(0);
+            let (used, size) = (format_tokens(used), format_tokens(size));
+            parts.insert(
+                parts.len().min(1),
+                format!("context {used}/{size} ({percent}%)"),
+            );
+        }
+        if parts.is_empty() {
+            return "Message".into();
+        }
         parts.join(" | ")
+    }
+}
+
+/// Shortens a number of tokens like `24k`.
+fn format_tokens(tokens: u64) -> String {
+    match tokens {
+        0..1_000 => tokens.to_string(),
+        1_000..1_000_000 => format!("{}k", tokens / 1_000),
+        _ if tokens % 1_000_000 < 100_000 => format!("{}M", tokens / 1_000_000),
+        _ => format!("{:.1}M", tokens as f64 / 1_000_000.0),
     }
 }
 
@@ -347,6 +394,7 @@ pub struct Agent {
     panes: Option<Panes>,
     /// What was written when the pane was open.
     draft: Rope,
+    files: Files,
     /// Files with unsaved changes that were changed on the disk, and when, so that this is only
     /// reported once.
     conflicts: HashMap<DocumentId, SystemTime>,
@@ -359,6 +407,7 @@ impl Default for Agent {
             transcript: Transcript::default(),
             panes: None,
             draft: Rope::from("\n"),
+            files: Files::default(),
             conflicts: HashMap::new(),
         }
     }
@@ -470,19 +519,11 @@ impl Agent {
         let Some(panes) = self.panes else {
             return;
         };
-        let status = self
-            .session
-            .as_ref()
-            .map_or_else(|| "Agent | ended".into(), Session::status);
-        let hint = match &self.session {
-            Some(session) if !session.permissions.is_empty() => {
-                "Message | Enter in normal mode answers the agent"
-            }
-            Some(session) if session.is_running => "Message | Ctrl-c stops the agent",
-            _ if editor.config().agent.enter_sends => "Message | Enter sends it",
-            _ => "Message | Enter in normal mode sends it",
+        let (state, settings) = match &self.session {
+            Some(session) => (session.state(), session.settings()),
+            None => ("Agent | ended".into(), "Message".into()),
         };
-        for (doc_id, name) in [(panes.transcript.1, status), (panes.prompt.1, hint.into())] {
+        for (doc_id, name) in [(panes.transcript.1, state), (panes.prompt.1, settings)] {
             if let Some(pane) = &mut doc_mut!(editor, &doc_id).pane {
                 pane.name = name;
             }
@@ -683,9 +724,13 @@ impl Agent {
                 }
                 self.reload_documents(editor);
             }
-            (Request::SetOption(_), Ok(mut result)) => {
+            (Request::SetOption(id), Ok(mut result)) => {
                 if let Ok(options) = Vec::deserialize(result["configOptions"].take()) {
                     session.options = options;
+                }
+                let option = session.options.iter().find(|option| option.id == id);
+                if let Some((option, choice)) = option.and_then(|o| Some((o, o.current()?))) {
+                    editor.set_status(format!("{}: {}", option.name, choice.name));
                 }
             }
             (Request::SetOption(option), Err(err)) => {
@@ -722,7 +767,10 @@ impl Agent {
             Update::Plan { entries } => self.transcript.set_plan(entries),
             Update::ConfigOptionUpdate { config_options } => session.options = config_options,
             Update::UsageUpdate { used, size } => {
-                session.usage = (used * 100).checked_div(size);
+                session.usage = Some((used, size));
+            }
+            Update::AvailableCommandsUpdate { available_commands } => {
+                session.commands = available_commands;
             }
             Update::Other => (),
         }
@@ -758,6 +806,10 @@ impl Agent {
         if text.trim().is_empty() {
             return;
         }
+        if self.run_command(editor, text.trim()) {
+            self.clear_message(editor, panes.prompt);
+            return;
+        }
         if let Some(session) = &self.session {
             if !session.permissions.is_empty() {
                 editor.set_error("The agent waits for permission, Enter in normal mode answers");
@@ -777,16 +829,7 @@ impl Agent {
         session.prompt(content);
         self.transcript.push_user(text);
 
-        let view = view_mut!(editor, panes.prompt.0);
-        let doc = doc_mut!(editor, &panes.prompt.1);
-        // undo gets the message back
-        doc.append_changes_to_history(view);
-        let all = (0, doc.text().len_chars(), Some("\n".into()));
-        let transaction =
-            Transaction::change(doc.text(), [all].into_iter()).with_selection(Selection::point(0));
-        doc.apply(&transaction, view.id);
-        doc.append_changes_to_history(view);
-        view.ensure_cursor_in_view(doc, 0);
+        self.clear_message(editor, panes.prompt);
         self.follow(editor);
 
         let is_unsaved = |doc: &&helix_view::Document| doc.path().is_some() && doc.is_modified();
@@ -796,6 +839,86 @@ impl Agent {
                 "The agent doesn't see the unsaved changes in {unsaved} buffer{}",
                 if unsaved == 1 { "" } else { "s" }
             ));
+        }
+    }
+
+    /// Empties the message after it was sent.
+    fn clear_message(&self, editor: &mut Editor, (view_id, doc_id): (ViewId, DocumentId)) {
+        let view = view_mut!(editor, view_id);
+        let doc = doc_mut!(editor, &doc_id);
+        // undo gets the message back
+        doc.append_changes_to_history(view);
+        let all = (0, doc.text().len_chars(), Some("\n".into()));
+        let transaction =
+            Transaction::change(doc.text(), [all].into_iter()).with_selection(Selection::point(0));
+        doc.apply(&transaction, view.id);
+        doc.append_changes_to_history(view);
+        view.ensure_cursor_in_view(doc, 0);
+    }
+
+    /// Handles the commands that Helix has itself. Returns `false` if the message is for the agent.
+    fn run_command(&mut self, editor: &mut Editor, text: &str) -> bool {
+        let Some(command) = text.strip_prefix('/') else {
+            return false;
+        };
+        let (name, value) = command
+            .split_once(char::is_whitespace)
+            .unwrap_or((command, ""));
+        let value = value.trim();
+        if name == CLEAR_COMMAND && value.is_empty() {
+            job::dispatch_blocking(|editor, compositor| new_session(compositor, editor));
+            return true;
+        }
+        let options = self.session.as_ref().map(|session| &session.options);
+        let Some(option) =
+            options.and_then(|options| options.iter().find(|option| option.id == name))
+        else {
+            return false;
+        };
+        if value.is_empty() {
+            let id = option.id.clone();
+            job::dispatch_blocking(move |editor, compositor| {
+                pick_option(compositor, editor, Some(&id))
+            });
+            return true;
+        }
+        let choice = option.choices().find(|choice| {
+            choice.value.eq_ignore_ascii_case(value) || choice.name.eq_ignore_ascii_case(value)
+        });
+        // the agent may know more values than it tells
+        let Some(choice) = choice else {
+            return false;
+        };
+        let (id, value) = (option.id.clone(), choice.value.clone());
+        self.set_option(editor, &id, &value);
+        true
+    }
+
+    /// Goes to the next mode, like Claude Code does. This never ends up in one that allows
+    /// everything.
+    fn cycle_mode(&mut self, editor: &mut Editor) {
+        let options = self.session.as_ref().map(|session| &session.options);
+        let mode = options.and_then(|options| {
+            let is_mode = |option: &&ConfigOption| option.category.as_deref() == Some("mode");
+            options.iter().find(is_mode)
+        });
+        let Some(mode) = mode else {
+            editor.set_error("The agent isn't ready");
+            return;
+        };
+        let (before, after): (Vec<_>, Vec<_>) = {
+            let choices: Vec<_> = mode.choices().collect();
+            let current = choices.iter().position(|choice| mode.is_current(choice));
+            let (before, after) = choices.split_at(current.map_or(0, |index| index + 1));
+            (before.to_vec(), after.to_vec())
+        };
+        let next = after
+            .into_iter()
+            .chain(before)
+            .find(|choice| !choice.value.to_lowercase().contains("bypass"));
+        if let Some(next) = next {
+            let (id, value) = (mode.id.clone(), next.value.clone());
+            self.set_option(editor, &id, &value);
         }
     }
 
@@ -879,15 +1002,21 @@ impl Agent {
         }
     }
 
+    /// Whether Enter sends the message right now although this is insert mode.
+    pub fn sends_with_enter(&self, editor: &Editor) -> bool {
+        let is_enabled = editor.config().agent.enter_sends;
+        is_enabled && editor.mode == Mode::Insert && self.is_prompt_focused(editor)
+    }
+
     /// Handles the keys that are special in every mode or in insert mode.
     pub fn handle_special_key(&mut self, editor: &mut Editor, key: KeyEvent) -> bool {
         match key {
             ctrl!('c') if self.is_focused(editor) => self.stop(),
-            key!(Enter)
-                if self.is_prompt_focused(editor)
-                    && editor.mode == Mode::Insert
-                    && editor.config().agent.enter_sends =>
-            {
+            shift!(Tab) if self.is_prompt_focused(editor) => {
+                self.cycle_mode(editor);
+                true
+            }
+            key!(Enter) if self.sends_with_enter(editor) => {
                 self.send(editor);
                 true
             }

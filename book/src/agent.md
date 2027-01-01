@@ -20,17 +20,31 @@ The agent can run what a project sets up for it, like hooks in `.claude/settings
 
 The message is a normal buffer with all modes. `Enter` sends it in insert mode, and `Ctrl-j` starts a new line. Set `enter-sends = false` if `Enter` should start a new line instead. `Enter` in normal mode and `:w` always send it. `u` gets a message back that was sent.
 
-`@src/main.rs` in a message mentions a file, and `@src/main.rs#L3-7` lines of it. `Space-i` `a` adds such a mention for the selected lines, or for the whole file if nothing is selected. Paths with spaces aren't recognized.
+Typing `@` completes the files and directories of the project, by any part of their path. `@src/main.rs` in a message mentions a file, and `@src/main.rs#L3-7` lines of it. `Space-i` `a` adds such a mention for the selected lines, or for the whole file if nothing is selected. Paths with spaces aren't recognized.
 
 The agent reads files from the disk, so save them first. There is a message if there are buffers with unsaved changes. Mentioned lines and mentioned files with unsaved changes are sent like they are in the buffer.
 
-Commands of the agent work like any other message, such as `/compact`.
+Typing `/` at the start completes the commands of the agent, such as `/compact`, and the ones for its settings. `/clear` starts a new conversation.
+
+`Enter` accepts the completion at the top, or the one picked with `Tab`. If the command is already complete, it sends the message.
+
+### Settings and context
+
+The statusline of the message shows the mode, how much of the context window is used, and the model. The context appears once the agent has answered. For Claude, `/context` shows what it is made of.
+
+There are several ways to change a setting:
+
+- `/mode`, `/model`, `/effort` and the like in the message. With a value, such as `/mode plan`, it's changed right away, otherwise a picker opens. The values are completed too.
+- `Shift-Tab` in the message goes to the next mode. It leaves out `Bypass permissions`.
+- `Space-i` `o` opens a picker with the values of all settings.
+
+These last for the conversation. To have them in each new one, set `options` in the [`[editor.agent]`](./editor.md#editoragent-section) section, such as `options = { mode = "plan", model = "opus" }`.
 
 ### Permissions
 
 When the agent needs permission for something, it shows in the conversation what it wants to do. `Enter` in normal mode opens the possible answers, and the number before an answer picks it. `Space-i` `p` does the same from anywhere.
 
-Which things it asks for depends on its mode. The statusline shows the mode, and `Space-i` `o` changes it, the model and other options. Modes like `Bypass permissions` don't ask for anything.
+Which things it asks for depends on its mode. The mode is one of its [settings](#settings-and-context). Modes like `Bypass permissions` don't ask for anything.
 
 ### The conversation
 
@@ -50,6 +64,7 @@ When the agent changes a file that is open, the buffer is reloaded, and `u` undo
 | `Space-i` `o`      | Change the mode, the model and other options                        | `agent_options`     |
 | `Space-i` `c`, `Ctrl-c` in the pane | Stop what the agent does                           | `agent_stop`        |
 | `Space-i` `n`      | Start a new conversation                                            | `agent_new_session` |
+| `Shift-Tab` in the message | Go to the next mode                                         |                     |
 | `Ctrl-w` `i`       | Write a message, opening the pane if needed                         | `focus_agent`       |
 
 `:q`, `Ctrl-w` `q` and `Space-i` `i` hide the pane. `:q!` ends the agent and the conversation, as does quitting Helix.

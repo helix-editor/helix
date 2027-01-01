@@ -23,6 +23,8 @@ pub struct SessionUpdate {
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
+// the names come from the protocol
+#[allow(clippy::enum_variant_names)]
 pub enum Update {
     AgentMessageChunk {
         content: ContentBlock,
@@ -36,6 +38,9 @@ pub enum Update {
     ToolCallUpdate(ToolCall),
     Plan {
         entries: Vec<PlanEntry>,
+    },
+    AvailableCommandsUpdate {
+        available_commands: Vec<Command>,
     },
     ConfigOptionUpdate {
         config_options: Vec<ConfigOption>,
@@ -151,12 +156,28 @@ pub enum PlanStatus {
     Pending,
 }
 
+/// A command that a message can start with, after a `/`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Command {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub input: Option<CommandInput>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CommandInput {
+    #[serde(default)]
+    pub hint: String,
+}
+
 /// A setting of the session, like the model.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigOption {
     pub id: String,
     pub name: String,
+    pub description: Option<String>,
     pub category: Option<String>,
     #[serde(default)]
     pub current_value: Value,
@@ -184,6 +205,10 @@ impl ConfigOption {
             ConfigChoices::Group { options } => options.as_slice(),
             ConfigChoices::Choice(choice) => std::slice::from_ref(choice),
         })
+    }
+
+    pub fn current(&self) -> Option<&ConfigChoice> {
+        self.choices().find(|choice| self.is_current(choice))
     }
 
     pub fn is_current(&self, choice: &ConfigChoice) -> bool {

@@ -103,11 +103,31 @@ impl Test {
         .await;
     }
 
-    async fn wait_for_pane_name(&mut self, name: &str) {
-        self.wait(name, |test| {
-            transcript(&test.app).is_some_and(|doc| doc.display_name() == name)
+    /// Waits for this in the statusline of the message.
+    async fn wait_for_settings(&mut self, settings: &str) {
+        self.wait(settings, |test| {
+            let mut documents = test.app.editor.documents();
+            documents.any(|doc| doc.is_agent_prompt() && doc.display_name() == settings)
         })
         .await;
+    }
+
+    async fn wait_for_state(&mut self, state: &str) {
+        self.wait(state, |test| {
+            transcript(&test.app).is_some_and(|doc| doc.display_name().contains(state))
+        })
+        .await;
+    }
+
+    fn has_completion(&self) -> bool {
+        let completions = &self.app.editor.handlers.completions;
+        !completions.active_completions.is_empty()
+    }
+
+    /// Types something and waits until there are completions for it.
+    async fn complete(&mut self, keys: &str) {
+        self.keys(keys).await;
+        self.wait("completions", Self::has_completion).await;
     }
 
     fn status(&self) -> String {
@@ -156,7 +176,7 @@ async fn conversation() -> anyhow::Result<()> {
     assert_eq!(test.message(), "\n");
     let answer = "> one\n> two\n\nHello there\n\nBye";
     test.wait_for(answer).await;
-    test.wait_for_pane_name("Test agent | Ask first").await;
+    test.wait_for_settings("Ask first").await;
     assert!(test
         .log()
         .contains(r#"[{"text":"one\ntwo","type":"text"}]"#));
@@ -327,7 +347,7 @@ async fn mentions_and_options() -> anyhow::Result<()> {
     test.keys("<space>ia").await;
     assert!(test.is_writing());
     assert_eq!(test.message(), format!("@{path} \n"));
-    test.wait_for_pane_name("Test agent | Free").await;
+    test.wait_for_settings("Free").await;
 
     // unsaved lines are sent like they are in the buffer
     test.keys("<esc><C-w>hjiX<esc>xx<space>iaplease<ret>now")
@@ -356,7 +376,75 @@ async fn mentions_and_options() -> anyhow::Result<()> {
 
     test.keys("<space>io").await;
     test.keys("Ask<ret>").await;
-    test.wait_for_pane_name("Test agent | Ask first").await;
+    test.wait_for_settings("Ask first").await;
+    test.quit().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn completion() -> anyhow::Result<()> {
+    let mut test = Test::new(|_| ())?;
+    // there is nothing to complete in normal text
+    test.keys("<space>iisome words, me@file").await;
+    test.wait_for_state("/ for commands").await;
+    assert!(!test.has_completion());
+
+    // the first Enter accepts the command, and the second one sends it
+    test.keys("<esc>%c").await;
+    test.complete("/cmp").await;
+    test.keys("<ret>").await;
+    assert_eq!(test.message(), "/compact \n");
+    assert!(!test.has_completion());
+    test.keys("<ret>").await;
+    test.wait_for("> /compact\n\nShorter").await;
+    test.wait_for_settings("Ask first | context 24k/1M (2%)")
+        .await;
+
+    // it's sent right away if nothing is left to complete
+    test.complete("/compact").await;
+    test.keys("<ret>").await;
+    test.wait_for("> /compact\n\nShorter\n\n> /compact\n\nShorter")
+        .await;
+
+    // settings have their values completed, and stay in Helix
+    test.complete("/mo").await;
+    test.keys("<tab><ret>").await;
+    assert_eq!(test.message(), "/mode \n");
+    test.complete("fr").await;
+    test.keys("<ret><ret>").await;
+    test.wait_for_settings("Free | context 24k/1M (2%)").await;
+    assert_eq!(test.message(), "\n");
+    assert_eq!(test.status(), "Mode: Free");
+    test.keys("/mode ask first<ret>").await;
+    test.wait_for_settings("Ask first | context 24k/1M (2%)")
+        .await;
+    test.keys("<S-tab>").await;
+    test.wait_for_settings("Free | context 24k/1M (2%)").await;
+    // the one that allows everything is left out
+    test.keys("<S-tab>").await;
+    test.wait_for_settings("Ask first | context 24k/1M (2%)")
+        .await;
+    test.keys("/mode<ret>").await;
+    test.keys("Everything<ret>").await;
+    test.wait_for_settings("Everything | context 24k/1M (2%)")
+        .await;
+    assert!(!test.log().contains("/mode"));
+
+    // it's completed again after something wrong was deleted
+    test.complete("see @agent/transcript").await;
+    test.keys("xx").await;
+    test.wait("end of completions", |test| !test.has_completion())
+        .await;
+    test.complete("<backspace><backspace>").await;
+    test.keys("<ret>").await;
+    assert_eq!(test.message(), "see @src/ui/agent/transcript.rs \n");
+    test.keys("now<ret>").await;
+    test.wait_for("Bye").await;
+    assert!(test.log().contains(r#"/transcript.rs"},{"text":" now""#));
+
+    // it starts again
+    test.keys("/clear<ret>").await;
+    test.wait_for_settings("Ask first").await;
+    assert_eq!(transcript(&test.app).unwrap().text(), "\n");
     test.quit().await
 }
 

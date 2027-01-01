@@ -1,5 +1,5 @@
 use crate::handlers::completion::LspCompletionItem;
-use crate::ui::{menu, Markdown, Menu, Popup, PromptEvent};
+use crate::ui::{agent, menu, Markdown, Menu, Popup, PromptEvent};
 use crate::{
     compositor::{Component, Context, Event, EventResult},
     handlers::completion::{
@@ -319,11 +319,14 @@ impl Completion {
         let (view, doc) = current_ref!(editor);
         let text = doc.text().slice(..);
         let cursor = doc.selection(view.id).primary().cursor(text);
-        let offset = text
-            .chars_at(cursor)
-            .reversed()
-            .take_while(|ch| chars::char_is_word(*ch))
-            .count();
+        let offset = if doc.is_agent_prompt() {
+            agent::completion::typed_len(text.slice(..cursor))
+        } else {
+            text.chars_at(cursor)
+                .reversed()
+                .take_while(|ch| chars::char_is_word(*ch))
+                .count()
+        };
         let start_offset = cursor.saturating_sub(offset);
 
         let fragment = doc.text().slice(start_offset..cursor);
@@ -460,6 +463,10 @@ impl Completion {
         self.score(false);
         let menu = self.popup.contents_mut();
         menu.ensure_cursor_in_bounds();
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.popup.contents().selection().is_some()
     }
 
     pub fn is_empty(&self) -> bool {

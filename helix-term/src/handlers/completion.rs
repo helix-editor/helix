@@ -56,7 +56,7 @@ async fn handle_response(
 ///
 /// The prefix is computed at the primary cursor, so only cursors preceded by the same `prefix`
 /// are completed. Spans that overlap an earlier one are skipped.
-fn local_completion_transaction(
+pub(crate) fn local_completion_transaction(
     doc: &Rope,
     selection: &Selection,
     prefix: &str,
@@ -155,6 +155,21 @@ pub fn trigger_auto_completion(editor: &Editor, trigger_char_only: bool) {
         return;
     }
     let (view, doc): (&helix_view::View, &helix_view::Document) = current_ref!(editor);
+    if doc.is_agent_prompt() {
+        let text = doc.text().slice(..);
+        let cursor = doc.selection(view.id).primary().cursor(text);
+        if ui::agent::completion::is_trigger(text.slice(..cursor)) {
+            editor
+                .handlers
+                .completions
+                .event(CompletionEvent::TriggerChar {
+                    cursor,
+                    doc: doc.id(),
+                    view: view.id,
+                });
+        }
+        return;
+    }
     // words from other buffers only get in the way of a file name
     if doc.is_pane() {
         return;
@@ -213,16 +228,22 @@ fn update_completion_filter(cx: &mut commands::Context, c: Option<char>) {
         let editor_view = compositor.find::<ui::EditorView>().unwrap();
         if let Some(completion) = &mut editor_view.completion {
             completion.update_filter(c);
-            if completion.is_empty() || c.is_some_and(|c| !char_is_word(c)) {
+            let is_agent_prompt = doc!(cx.editor).is_agent_prompt();
+            // file names have more than words in them
+            let is_end = |c: char| match is_agent_prompt {
+                true => c.is_whitespace(),
+                false => !char_is_word(c),
+            };
+            if completion.is_empty() || c.is_some_and(is_end) {
                 editor_view.clear_completion(cx.editor);
                 // clearing completions might mean we want to immediately rerequest them (usually
                 // this occurs if typing a trigger char)
-                if c.is_some() {
+                if c.is_some() || is_agent_prompt {
                     trigger_auto_completion(cx.editor, false);
                 }
             } else {
                 let handle = cx.editor.handlers.completions.request_controller.restart();
-                request_incomplete_completion_list(cx.editor, handle)
+                request_incomplete_completion_list(cx.editor, &editor_view.agent, handle)
             }
         }
     }))
@@ -274,6 +295,10 @@ fn completion_post_command_hook(
                 _ => CompletionEvent::Cancel,
             };
             cx.editor.handlers.completions.event(event);
+            // what is left can match again
+            if command.name() == "delete_char_backward" && doc!(cx.editor).is_agent_prompt() {
+                trigger_auto_completion(cx.editor, false);
+            }
         }
     }
     Ok(())

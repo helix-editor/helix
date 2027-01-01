@@ -3344,7 +3344,7 @@ fn agent_permission(cx: &mut Context) {
 
 fn agent_options(cx: &mut Context) {
     cx.callback.push(Box::new(|compositor, cx| {
-        ui::agent::pick_option(compositor, cx.editor)
+        ui::agent::pick_option(compositor, cx.editor, None)
     }));
 }
 

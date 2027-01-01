@@ -381,17 +381,34 @@ impl Transcript {
         self.entries.iter().any(|entry| entry.is_changed)
     }
 
+    /// Whether an entry is the same message as the one before it.
+    fn is_repeated(&self, index: usize) -> bool {
+        let text = |index: usize| match &self.entries[index].content {
+            Content::Message { text, .. } => Some(text.trim()),
+            _ => None,
+        };
+        text(index).is_some_and(|message| text(index - 1) == Some(message))
+    }
+
     /// The edits that bring the document up to date. It starts with a single line break, which
     /// stays at its end.
     pub fn take_changes(&mut self) -> Vec<Change> {
         let mut changes = Vec::new();
         let mut start = 0;
         let mut previous = None;
-        for entry in &mut self.entries {
+        // some agents send the same message twice
+        let is_repeated: Vec<_> = (0..self.entries.len())
+            .map(|index| index > 0 && self.is_repeated(index))
+            .collect();
+        for (entry, is_repeated) in self.entries.iter_mut().zip(is_repeated) {
             let is_tool = matches!(entry.content, Content::Tool(_));
             let old_chars = entry.shown_chars;
             if std::mem::take(&mut entry.is_changed) {
-                let mut text = entry.content.render();
+                let mut text = if is_repeated {
+                    String::new()
+                } else {
+                    entry.content.render()
+                };
                 // the kind of an entry never changes, so this only depends on the entry
                 let is_list = is_tool && previous == Some(true);
                 if previous.is_some() && !is_list && !text.is_empty() {

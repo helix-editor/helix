@@ -17,6 +17,8 @@ pub enum CompletionProvider {
     Lsp(LanguageServerId),
     Path,
     Word,
+    /// What can be used in the message to the agent.
+    Agent,
 }
 
 impl From<LanguageServerId> for CompletionProvider {
