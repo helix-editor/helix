@@ -7,6 +7,7 @@
 - [`[editor.cursor-shape]` Section](#editorcursor-shape-section)
 - [`[editor.file-picker]` Section](#editorfile-picker-section)
 - [`[editor.file-explorer]` Section](#editorfile-explorer-section)
+- [`[editor.file-tree]` Section](#editorfile-tree-section)
 - [`[editor.buffer-picker]` Section](#editorbuffer-picker-section)
 - [`[editor.auto-pairs]` Section](#editorauto-pairs-section)
 - [`[editor.auto-save]` Section](#editorauto-save-section)
@@ -250,6 +251,15 @@ Note that the ignore files consulted by the file explorer when `ignore` is set t
 |`git-global` | Enables reading global `.gitignore`, whose path is specified in git's config: `core.excludesfile` option | `false`
 |`git-exclude` | Enables reading `.git/info/exclude` files | `false`
 |`flatten-dirs` | Enables flattening single child directories | `true`
+
+### `[editor.file-tree]` Section
+
+Options for the [file tree pane](./file-tree.md). Which files it lists, and whether single child directories are flattened, is set in the [`[editor.file-explorer]`](#editorfile-explorer-section) section.
+
+| Key | Description | Default |
+|--|--|---------|
+|`position` | The side of the editor that the pane is docked to, `left` or `right` | `left`
+|`width` | Width of the pane in columns, including its border. At least 10 columns are used, and at least 20 are left to the editor | `30`
 
 ### `[editor.buffer-picker]` Section
 

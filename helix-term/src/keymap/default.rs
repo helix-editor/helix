@@ -207,6 +207,7 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
             "K" => swap_view_up,
             "H" => swap_view_left,
             "J" => swap_view_down,
+            "e" => focus_file_tree,
             "n" => { "New split scratch buffer"
                 "C-s" | "s" => hsplit_new,
                 "C-v" | "v" => vsplit_new,
@@ -226,6 +227,7 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
             "f" => file_picker,
             "F" => file_picker_in_current_directory,
             "e" => file_explorer,
+            "E" => toggle_file_tree,
             "." => file_explorer_in_current_buffer_directory,
             "b" => buffer_picker,
             "j" => jumplist_picker,
@@ -274,6 +276,7 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
                 "J" => swap_view_down,
                 "K" => swap_view_up,
                 "L" => swap_view_right,
+                "e" => focus_file_tree,
                 "n" => { "New split scratch buffer"
                     "C-s" | "s" => hsplit_new,
                     "C-v" | "v" => vsplit_new,

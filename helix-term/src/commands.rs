@@ -48,6 +48,7 @@ use helix_view::{
     document::{FormatterError, Mode, SCRATCH_BUFFER_NAME},
     editor::{Action, Motion},
     expansion,
+    graphics::Rect,
     info::Info,
     input::KeyEvent,
     keyboard::KeyCode,
@@ -408,6 +409,8 @@ impl MappableCommand {
         file_explorer, "Open file explorer in workspace root",
         file_explorer_in_current_buffer_directory, "Open file explorer at current buffer's directory",
         file_explorer_in_current_directory, "Open file explorer at current working directory",
+        toggle_file_tree, "Open and focus the file tree pane, or close it",
+        focus_file_tree, "Focus the file tree pane, opening it if needed",
         code_action, "Perform code action",
         buffer_picker, "Open buffer picker",
         jumplist_picker, "Open jumplist picker",
@@ -3276,6 +3279,31 @@ fn file_explorer_in_current_directory(cx: &mut Context) {
     }
 }
 
+/// Runs `f` with the editor view once the current command is done.
+fn with_editor_view(
+    cx: &mut Context,
+    f: impl FnOnce(&mut ui::EditorView, &mut Editor, Rect) + 'static,
+) {
+    cx.callback.push(Box::new(move |compositor, cx| {
+        let screen = compositor.size();
+        if let Some(editor_view) = compositor.find::<ui::EditorView>() {
+            f(editor_view, cx.editor, screen);
+        }
+    }));
+}
+
+fn toggle_file_tree(cx: &mut Context) {
+    with_editor_view(cx, |view, editor, screen| {
+        view.toggle_file_tree(editor, screen)
+    });
+}
+
+fn focus_file_tree(cx: &mut Context) {
+    with_editor_view(cx, |view, editor, screen| {
+        view.focus_file_tree(editor, screen)
+    });
+}
+
 struct PathStyleConfig {
     directory_style: Style,
     number_style: Style,
@@ -5955,19 +5983,42 @@ fn save_selection(cx: &mut Context) {
 }
 
 fn rotate_view(cx: &mut Context) {
-    cx.editor.focus_next()
+    let current = cx.editor.tree.focus;
+    cx.editor.focus_next();
+    if cx.editor.tree.focus == current {
+        with_editor_view(cx, |view, editor, screen| {
+            view.focus_open_file_tree(editor, screen)
+        });
+    }
 }
 
 fn rotate_view_reverse(cx: &mut Context) {
-    cx.editor.focus_prev()
+    let current = cx.editor.tree.focus;
+    cx.editor.focus_prev();
+    if cx.editor.tree.focus == current {
+        with_editor_view(cx, |view, editor, screen| {
+            view.focus_open_file_tree(editor, screen)
+        });
+    }
+}
+
+/// Focuses the split to the left or right, or the file tree if there's no other split before it.
+fn jump_view_horizontal(cx: &mut Context, direction: tree::Direction) {
+    let current = cx.editor.tree.focus;
+    cx.editor.focus_direction(direction);
+    if cx.editor.tree.focus == current {
+        with_editor_view(cx, move |view, editor, screen| {
+            view.focus_file_tree_in_direction(editor, screen, direction)
+        });
+    }
 }
 
 fn jump_view_right(cx: &mut Context) {
-    cx.editor.focus_direction(tree::Direction::Right)
+    jump_view_horizontal(cx, tree::Direction::Right)
 }
 
 fn jump_view_left(cx: &mut Context) {
-    cx.editor.focus_direction(tree::Direction::Left)
+    jump_view_horizontal(cx, tree::Direction::Left)
 }
 
 fn jump_view_up(cx: &mut Context) {
