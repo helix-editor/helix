@@ -13,6 +13,7 @@ pub mod prompt;
 mod select;
 mod spinner;
 mod statusline;
+pub(crate) mod terminal;
 mod text;
 mod text_decorations;
 
@@ -456,7 +457,7 @@ pub mod completers {
     }
 
     pub fn buffer(editor: &Editor, input: &str) -> Vec<Completion> {
-        let documents = editor.documents().filter(|doc| !doc.is_file_tree());
+        let documents = editor.documents().filter(|doc| !doc.is_pane());
         let names = documents.map(|doc| {
             doc.relative_path()
                 .map(|p| p.display().to_string().into())

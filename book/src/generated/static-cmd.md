@@ -105,6 +105,8 @@
 | `file_explorer_in_current_directory` | Open file explorer at current working directory |  |
 | `toggle_file_tree` | Open and focus the file tree pane, or close it | normal: `` <space>E ``, select: `` <space>E `` |
 | `focus_file_tree` | Focus the file tree pane, opening it if needed | normal: `` <C-w>e ``, `` <space>we ``, select: `` <C-w>e ``, `` <space>we `` |
+| `toggle_terminal` | Open the terminal pane and type into it, or hide it | normal: `` <space>t ``, select: `` <space>t `` |
+| `focus_terminal` | Type into the terminal pane, opening it if needed | normal: `` <C-w>T ``, `` <space>wT ``, select: `` <C-w>T ``, `` <space>wT `` |
 | `code_action` | Perform code action | normal: `` <space>a ``, select: `` <space>a `` |
 | `buffer_picker` | Open buffer picker | normal: `` <space>b ``, select: `` <space>b `` |
 | `jumplist_picker` | Open jumplist picker | normal: `` <space>j ``, select: `` <space>j `` |

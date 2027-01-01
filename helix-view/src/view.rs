@@ -12,7 +12,8 @@ use helix_core::{
     char_idx_at_visual_offset,
     doc_formatter::TextFormat,
     text_annotations::TextAnnotations,
-    visual_offset_from_anchor, visual_offset_from_block, Position, RopeSlice, Selection,
+    visual_offset_from_anchor, visual_offset_from_block, ChangeSet, Position, Rope, RopeSlice,
+    Selection,
     VisualOffsetError::{PosAfterMaxRow, PosBeforeAnchorRow},
 };
 
@@ -124,6 +125,14 @@ impl JumpList {
             .current
             .saturating_sub(removed_before_current)
             .min(self.jumps.len());
+    }
+
+    /// Moves the jumps to a document whose changes aren't kept in its history.
+    pub(crate) fn map(&mut self, doc_id: DocumentId, changes: &ChangeSet, text: &Rope) {
+        for jump in self.jumps.iter_mut().filter(|jump| jump.doc_id == doc_id) {
+            let selection = std::mem::replace(&mut jump.selection, Selection::point(0));
+            jump.selection = selection.map(changes).ensure_invariants(text.slice(..));
+        }
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Jump> {
@@ -246,6 +255,8 @@ impl View {
         doc: &Document,
         scrolloff: usize,
     ) -> Option<ViewPosition> {
+        // the output of the terminal shouldn't move when typing ends
+        let scrolloff = if doc.is_terminal() { 0 } else { scrolloff };
         let view_offset = doc.get_view_offset(self.id)?;
         let doc_text = doc.text().slice(..);
         let viewport = self.inner_area(doc);

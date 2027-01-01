@@ -410,6 +410,8 @@ impl MappableCommand {
         file_explorer_in_current_directory, "Open file explorer at current working directory",
         toggle_file_tree, "Open and focus the file tree pane, or close it",
         focus_file_tree, "Focus the file tree pane, opening it if needed",
+        toggle_terminal, "Open the terminal pane and type into it, or hide it",
+        focus_terminal, "Type into the terminal pane, opening it if needed",
         code_action, "Perform code action",
         buffer_picker, "Open buffer picker",
         jumplist_picker, "Open jumplist picker",
@@ -925,7 +927,7 @@ fn goto_buffer(editor: &mut Editor, direction: Direction, count: usize) {
     let current = editor.tree.get(current).doc;
     let documents = || {
         let documents = editor.documents.iter();
-        documents.filter_map(|(id, doc)| (!doc.is_file_tree()).then_some(id))
+        documents.filter_map(|(id, doc)| (!doc.is_pane()).then_some(id))
     };
 
     let id = match direction {
@@ -3297,6 +3299,18 @@ fn focus_file_tree(cx: &mut Context) {
     }));
 }
 
+fn toggle_terminal(cx: &mut Context) {
+    cx.callback.push(Box::new(|compositor, cx| {
+        ui::terminal::toggle(compositor, cx.editor)
+    }));
+}
+
+fn focus_terminal(cx: &mut Context) {
+    cx.callback.push(Box::new(|compositor, cx| {
+        ui::terminal::focus(compositor, cx.editor)
+    }));
+}
+
 struct PathStyleConfig {
     directory_style: Style,
     number_style: Style,
@@ -3368,7 +3382,7 @@ fn buffer_picker(cx: &mut Context) {
     let mut items = cx
         .editor
         .documents()
-        .filter(|doc| !doc.is_file_tree())
+        .filter(|doc| !doc.is_pane())
         .map(new_meta)
         .collect::<Vec<BufferMeta>>();
 
@@ -6063,6 +6077,10 @@ fn wclose(cx: &mut Context) {
         cx.callback.push(Box::new(|compositor, cx| {
             ui::file_tree::request(compositor, cx.editor, ui::file_tree::Request::Close)
         }));
+        return;
+    }
+    if doc!(cx.editor).is_terminal() {
+        ui::terminal::hide(cx.editor);
         return;
     }
     if cx.editor.tree.traverse().count() == 1 {

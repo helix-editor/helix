@@ -7,7 +7,7 @@ use helix_core::syntax::{self, HighlightEvent, Highlighter, OverlayHighlights};
 use helix_core::text_annotations::TextAnnotations;
 use helix_core::{visual_offset_from_block, Position, RopeSlice};
 use helix_stdx::rope::RopeSliceExt;
-use helix_view::editor::{WhitespaceConfig, WhitespaceRenderValue};
+use helix_view::editor::{WhitespaceConfig, WhitespaceRender, WhitespaceRenderValue};
 use helix_view::graphics::Rect;
 use helix_view::theme::Style;
 use helix_view::view::ViewPosition;
@@ -79,6 +79,12 @@ pub fn render_text(
         DocumentFormatter::new_at_prev_checkpoint(text, text_fmt, text_annotations, anchor);
     let mut syntax_highlighter =
         SyntaxHighlighter::new(syntax_highlighter, text, theme, renderer.text_style);
+    let first_style = renderer
+        .text_styles
+        .partition_point(|&(start, _)| start <= anchor)
+        .saturating_sub(1);
+    let mut text_styles = renderer.text_styles[first_style..].iter().peekable();
+    let mut own_style = Style::default();
     let mut overlay_highlighter = OverlayHighlighter::new(overlay_highlights, theme);
 
     let mut last_line_pos = LinePos {
@@ -149,8 +155,13 @@ pub fn render_text(
                 overlay_style: Style::default(),
             }
         } else {
+            while let Some((_, style)) =
+                text_styles.next_if(|&&(start, _)| start <= grapheme.char_idx)
+            {
+                own_style = *style;
+            }
             GraphemeStyle {
-                syntax_style: syntax_highlighter.style,
+                syntax_style: syntax_highlighter.style.patch(own_style),
                 overlay_style: overlay_highlighter.style,
             }
         };
@@ -176,6 +187,8 @@ pub fn render_text(
 pub struct TextRenderer<'a> {
     surface: &'a mut Surface,
     pub text_style: Style,
+    /// The styles that the document comes with.
+    text_styles: &'a [(usize, Style)],
     pub whitespace_style: Style,
     pub indent_guide_char: String,
     pub indent_guide_style: Style,
@@ -200,7 +213,7 @@ pub struct GraphemeStyle {
 impl<'a> TextRenderer<'a> {
     pub fn new(
         surface: &'a mut Surface,
-        doc: &Document,
+        doc: &'a Document,
         theme: &Theme,
         offset: Position,
         viewport: Rect,
@@ -210,6 +223,14 @@ impl<'a> TextRenderer<'a> {
             render: ws_render,
             characters: ws_chars,
         } = &editor_config.whitespace;
+
+        // the output of the terminal looks the same while typing
+        let hidden_whitespace = WhitespaceRender::Basic(WhitespaceRenderValue::None);
+        let ws_render = if doc.is_terminal() {
+            &hidden_whitespace
+        } else {
+            ws_render
+        };
 
         let tab_width = doc.tab_width();
         let tab = if ws_render.tab() == WhitespaceRenderValue::All {
@@ -255,7 +276,11 @@ impl<'a> TextRenderer<'a> {
             space,
             tab,
             virtual_tab,
-            whitespace_style: theme.get("ui.virtual.whitespace"),
+            whitespace_style: if doc.is_terminal() {
+                Style::default()
+            } else {
+                theme.get("ui.virtual.whitespace")
+            },
             indent_width,
             starting_indent: offset.col / indent_width as usize
                 + !offset.col.is_multiple_of(indent_width as usize) as usize
@@ -266,7 +291,8 @@ impl<'a> TextRenderer<'a> {
                     .unwrap_or_else(|| theme.get("ui.virtual.whitespace")),
             ),
             text_style,
-            draw_indent_guides: editor_config.indent_guides.render,
+            text_styles: doc.pane.as_ref().map_or(&[], |pane| &pane.styles),
+            draw_indent_guides: editor_config.indent_guides.render && !doc.is_terminal(),
             viewport,
             offset,
         }

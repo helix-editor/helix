@@ -8,6 +8,7 @@
 - [`[editor.file-picker]` Section](#editorfile-picker-section)
 - [`[editor.file-explorer]` Section](#editorfile-explorer-section)
 - [`[editor.file-tree]` Section](#editorfile-tree-section)
+- [`[editor.terminal-pane]` Section](#editorterminal-pane-section)
 - [`[editor.buffer-picker]` Section](#editorbuffer-picker-section)
 - [`[editor.auto-pairs]` Section](#editorauto-pairs-section)
 - [`[editor.auto-save]` Section](#editorauto-save-section)
@@ -260,6 +261,19 @@ Options for the [file tree pane](./file-tree.md). Which files it lists is set in
 |--|--|---------|
 |`position` | The side of the editor that the pane is docked to, `left` or `right` | `left`
 |`width` | Width of the pane in columns, including its border. At least 10 columns are used, and at least 20 are left to the editor | `30`
+
+### `[editor.terminal-pane]` Section
+
+Options for the [terminal pane](./terminal.md). Changes to `shell` and `scrollback` apply when the next shell is started.
+
+| Key | Description | Default |
+|--|--|---------|
+|`position` | The side of the editor that the pane is docked to: `bottom`, `top`, `left` or `right` | `bottom`
+|`height` | Height of the pane in lines, including its statusline, if it's at the bottom or top | `15`
+|`width` | Width of the pane in columns, including its border, if it's on the left or right | `80`
+|`shell` | The program to run and its arguments, like `["fish", "--private"]`. Your default shell if it's empty | `[]`
+|`scrollback` | How many lines to keep that were scrolled off the screen | `10000`
+|`escape-to-normal-mode` | Whether `Escape` goes to normal mode unless the program uses the alternate screen. Otherwise it always goes to the program, and `Ctrl-\` goes to normal mode | `true`
 
 ### `[editor.buffer-picker]` Section
 

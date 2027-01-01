@@ -90,6 +90,9 @@ dashmap = "6.2"
 
 parking_lot.workspace = true
 
+# the terminal pane
+alacritty_terminal = { version = "0.26", default-features = false }
+
 [target.'cfg(windows)'.dependencies]
 crossterm = { version = "0.28", features = ["event-stream"] }
 

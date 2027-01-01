@@ -9,6 +9,7 @@ use crate::{
         document::{render_document, LinePos, TextRenderer},
         file_tree::FileTree,
         statusline,
+        terminal::Terminal,
         text_decorations::{self, Decoration, DecorationManager, InlineDiagnostics},
         Completion, ProgressSpinners,
     },
@@ -45,6 +46,7 @@ pub struct EditorView {
     pub(crate) completion: Option<Completion>,
     spinners: ProgressSpinners,
     pub(super) file_tree: FileTree,
+    pub(super) terminal: Terminal,
     /// Tracks if the terminal window is focused by reaction to terminal focus events
     terminal_focused: bool,
 }
@@ -70,6 +72,7 @@ impl EditorView {
             completion: None,
             spinners: ProgressSpinners::default(),
             file_tree: FileTree::default(),
+            terminal: Terminal::default(),
             terminal_focused: true,
         }
     }
@@ -88,7 +91,6 @@ impl EditorView {
         is_focused: bool,
     ) {
         let inner = view.inner_area(doc);
-        let area = view.area;
         let theme = &editor.theme;
         let config = editor.config();
         let loader = editor.syn_loader.load();
@@ -102,7 +104,7 @@ impl EditorView {
             decorations.add_decoration(Self::cursorline(doc, view, theme));
         }
 
-        if is_focused && config.cursorcolumn {
+        if is_focused && config.cursorcolumn && !doc.is_terminal() {
             Self::highlight_cursorcolumn(doc, view, surface, theme, inner, &text_annotations);
         }
 
@@ -193,7 +195,9 @@ impl EditorView {
             );
         }
 
-        Self::render_rulers(editor, doc, view, inner, surface, theme);
+        if !doc.is_terminal() {
+            Self::render_rulers(editor, doc, view, inner, surface, theme);
+        }
 
         let primary_cursor = doc
             .selection(view.id)
@@ -230,6 +234,28 @@ impl EditorView {
             decorations,
         );
 
+        if config.inline_diagnostics.disabled()
+            && config.end_of_line_diagnostics == DiagnosticFilter::Disable
+        {
+            Self::render_diagnostics(doc, view, inner, surface, theme);
+        }
+
+        self.render_view_frame(editor, doc, view, viewport, surface, is_focused);
+    }
+
+    /// Draws the border and the statusline of a view.
+    fn render_view_frame(
+        &self,
+        editor: &Editor,
+        doc: &Document,
+        view: &View,
+        viewport: Rect,
+        surface: &mut Surface,
+        is_focused: bool,
+    ) {
+        let area = view.area;
+        let theme = &editor.theme;
+
         // if we're not at the edge of the screen, draw a right border
         if viewport.right() != view.area.right() {
             let x = area.right();
@@ -240,12 +266,6 @@ impl EditorView {
                     //.set_symbol(" ")
                     .set_style(border_style);
             }
-        }
-
-        if config.inline_diagnostics.disabled()
-            && config.end_of_line_diagnostics == DiagnosticFilter::Disable
-        {
-            Self::render_diagnostics(doc, view, inner, surface, theme);
         }
 
         let statusline_area = view
@@ -718,7 +738,7 @@ impl EditorView {
         let mut x = viewport.x;
         let current_doc = view!(editor).doc;
 
-        for doc in editor.documents().filter(|doc| !doc.is_file_tree()) {
+        for doc in editor.documents().filter(|doc| !doc.is_pane()) {
             let fname = doc
                 .path()
                 .unwrap_or(&scratch)
@@ -980,6 +1000,12 @@ impl EditorView {
             if self
                 .file_tree
                 .handle_command(cxt.editor, command.name(), cxt.register)
+                || self.terminal.handle_command(
+                    cxt.editor,
+                    command.name(),
+                    cxt.register,
+                    cxt.count(),
+                )
             {
                 return;
             }
@@ -1068,6 +1094,13 @@ impl EditorView {
                 cxt.editor.count = NonZeroUsize::new(i);
             }
             // special handling for repeat operator
+            (key!('.'), _)
+                if self.keymaps.pending().is_empty() && doc!(cxt.editor).is_terminal() =>
+            {
+                cxt.editor.count = None;
+                cxt.editor
+                    .set_error("What was typed in a buffer can't be repeated in the terminal");
+            }
             (key!('.'), _) if self.keymaps.pending().is_empty() => {
                 self.file_tree.mark_typed(cxt.editor);
                 for _ in 0..cxt.editor.count.map_or(1, NonZeroUsize::into) {
@@ -1257,6 +1290,9 @@ impl EditorView {
         event: &MouseEvent,
         cxt: &mut commands::Context,
     ) -> EventResult {
+        if self.terminal.handle_mouse(cxt.editor, event) {
+            return EventResult::Consumed(None);
+        }
         if event.kind != MouseEventKind::Moved {
             self.handle_non_key_input(cxt)
         }
@@ -1524,6 +1560,10 @@ impl Component for EditorView {
         match event {
             Event::Paste(contents) => {
                 self.handle_non_key_input(&mut cx);
+                if self.terminal.handle_paste(cx.editor, contents) {
+                    cx.editor.count = None;
+                    return EventResult::Consumed(None);
+                }
                 cx.count = cx.editor.count;
                 commands::paste_bracketed_value(&mut cx, contents.clone());
                 cx.editor.count = None;
@@ -1552,6 +1592,10 @@ impl Component for EditorView {
 
                 // clear status
                 cx.editor.status_msg = None;
+
+                if self.terminal.handle_key(cx.editor, key) {
+                    return EventResult::Consumed(None);
+                }
 
                 let mode = cx.editor.mode();
 
@@ -1656,6 +1700,7 @@ impl Component for EditorView {
             Event::IdleTimeout => self.handle_idle_timeout(&mut cx),
             Event::FocusGained => {
                 self.terminal_focused = true;
+                self.terminal.is_host_focused = true;
                 EventResult::Consumed(None)
             }
             Event::FocusLost => {
@@ -1671,6 +1716,7 @@ impl Component for EditorView {
                     }
                 }
                 self.terminal_focused = false;
+                self.terminal.is_host_focused = false;
                 EventResult::Consumed(None)
             }
         }
@@ -1687,7 +1733,7 @@ impl Component for EditorView {
             BufferLine::Always => true,
             BufferLine::Multiple => {
                 let documents = cx.editor.documents();
-                documents.filter(|doc| !doc.is_file_tree()).count() > 1
+                documents.filter(|doc| !doc.is_pane()).count() > 1
             }
             _ => false,
         };
@@ -1701,17 +1747,22 @@ impl Component for EditorView {
         // if the terminal size suddenly changed, we need to trigger a resize
         cx.editor.resize(editor_area);
         self.file_tree.sync(cx.editor);
+        self.terminal.sync(cx.editor);
 
         if use_bufferline {
             Self::render_bufferline(cx.editor, area.with_height(1), surface);
         }
 
         for (view, is_focused) in cx.editor.tree.views() {
-            // there is no room for the file tree
-            if view.area.width == 0 && cx.editor.tree.is_docked(view.id) {
+            // there is no room for the pane
+            if !cx.editor.tree.is_visible(view.id) {
                 continue;
             }
             let doc = cx.editor.document(view.doc).unwrap();
+            if self.terminal.render(cx.editor, view, surface) {
+                self.render_view_frame(cx.editor, doc, view, area, surface, is_focused);
+                continue;
+            }
             self.render_view(cx.editor, doc, view, area, surface, is_focused);
         }
 
@@ -1804,6 +1855,9 @@ impl Component for EditorView {
     }
 
     fn cursor(&self, _area: Rect, editor: &Editor) -> (Option<Position>, CursorKind) {
+        if let Some(cursor) = self.terminal.cursor(editor) {
+            return cursor;
+        }
         match editor.cursor() {
             // all block cursors are drawn manually
             (pos, CursorKind::Block) => {

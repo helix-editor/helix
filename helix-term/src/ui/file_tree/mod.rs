@@ -26,6 +26,7 @@ use helix_view::{
     document::Mode,
     editor::{Action, FileOperation},
     input::KeyEvent,
+    tree::DockKind,
     view_mut, DocumentId, Editor, ViewId,
 };
 
@@ -67,7 +68,7 @@ pub fn request(compositor: &mut Compositor, editor: &mut Editor, request: Reques
 
 /// Opens and focuses the file tree, or closes it.
 pub fn toggle(compositor: &mut Compositor, editor: &mut Editor) {
-    if editor.tree.docked().is_some() {
+    if editor.tree.docked(DockKind::FileTree).is_some() {
         request(compositor, editor, Request::Close);
     } else {
         focus(compositor, editor);
@@ -83,10 +84,10 @@ pub fn focus(compositor: &mut Compositor, editor: &mut Editor) {
         editor.set_error(format!("Unable to open the file tree: {err}"));
         return;
     }
-    let Some(view_id) = editor.tree.docked() else {
+    let Some(view_id) = editor.tree.docked(DockKind::FileTree) else {
         return;
     };
-    if editor.tree.is_dock_visible() {
+    if editor.tree.is_visible(view_id) {
         view.focus_view(editor, view_id);
     } else {
         editor.set_error("Not enough room for the file tree");
@@ -574,7 +575,7 @@ impl FileTree {
         let Some(pane) = &mut self.pane else {
             return;
         };
-        if editor.tree.docked() != Some(pane.view) {
+        if editor.tree.docked(DockKind::FileTree) != Some(pane.view) {
             let open = pane.listing.open_directories(pane.revision);
             self.closed = Some((pane.listing.root().to_path_buf(), open));
             self.pane = None;
@@ -687,7 +688,7 @@ impl FileTree {
 
     fn request(&mut self, editor: &mut Editor, request: Request) -> Option<Confirm> {
         let pane = self.pane.as_mut()?;
-        if editor.tree.docked() != Some(pane.view) {
+        if editor.tree.docked(DockKind::FileTree) != Some(pane.view) {
             return None;
         }
         pane.update_now(editor);

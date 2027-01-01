@@ -156,7 +156,7 @@ pub fn trigger_auto_completion(editor: &Editor, trigger_char_only: bool) {
     }
     let (view, doc): (&helix_view::View, &helix_view::Document) = current_ref!(editor);
     // words from other buffers only get in the way of a file name
-    if doc.is_file_tree() {
+    if doc.is_pane() {
         return;
     }
     let mut text = doc.text().slice(..);

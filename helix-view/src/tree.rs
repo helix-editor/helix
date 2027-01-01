@@ -1,4 +1,4 @@
-use crate::{editor::FileTreePosition, graphics::Rect, View, ViewId};
+use crate::{graphics::Rect, View, ViewId};
 use slotmap::SlotMap;
 
 // the dimensions are recomputed on window resize/tree change.
@@ -16,7 +16,17 @@ pub struct Tree {
     // used for traversals
     stack: Vec<(ViewId, Rect)>,
 
-    dock: Option<Dock>,
+    /// From the outermost to the innermost.
+    docks: Vec<Dock>,
+    /// The split that had focus before a dock.
+    previous_split: Option<ViewId>,
+}
+
+/// The panes that can be docked, from the outermost to the innermost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DockKind {
+    FileTree,
+    Terminal,
 }
 
 /// The narrowest dock worth drawing, and the columns that are always left to the splits.
@@ -24,33 +34,38 @@ const MIN_DOCK_WIDTH: u16 = 10;
 const MIN_SPLITS_WIDTH: u16 = 20;
 /// One line and the statusline.
 const MIN_DOCK_HEIGHT: u16 = 2;
+const MIN_SPLITS_HEIGHT: u16 = 4;
 
 /// A view beside the splits that isn't part of their layout. It's its own parent, and it isn't
 /// visited by [`Tree::traverse`].
 #[derive(Debug)]
 struct Dock {
+    kind: DockKind,
     view: ViewId,
-    position: FileTreePosition,
-    /// Includes the border towards the splits.
-    width: u16,
-    /// The split that had focus before the dock.
-    previous: Option<ViewId>,
+    /// The side of the splits that the dock is on.
+    side: Direction,
+    /// The height if it's above or below the splits, otherwise the width with the border towards
+    /// the splits.
+    size: u16,
 }
 
-/// Divides `area` into the dock, without its border, and the splits. Returns `None` if there isn't
+/// Divides `area` into the dock, without its border, and the rest. Returns `None` if there isn't
 /// enough room for both.
-fn dock_areas(area: Rect, position: FileTreePosition, width: u16) -> Option<(Rect, Rect)> {
-    let room = area.width.saturating_sub(MIN_SPLITS_WIDTH);
-    if room < MIN_DOCK_WIDTH || area.height < MIN_DOCK_HEIGHT {
+fn dock_areas(area: Rect, side: Direction, size: u16) -> Option<(Rect, Rect)> {
+    let (available, min_dock, min_splits) = match side {
+        Direction::Left | Direction::Right => (area.width, MIN_DOCK_WIDTH, MIN_SPLITS_WIDTH),
+        Direction::Up | Direction::Down => (area.height, MIN_DOCK_HEIGHT, MIN_SPLITS_HEIGHT),
+    };
+    let room = available.saturating_sub(min_splits);
+    if room < min_dock || area.height < MIN_DOCK_HEIGHT {
         return None;
     }
-    let width = width.clamp(MIN_DOCK_WIDTH, room);
-    Some(match position {
-        FileTreePosition::Left => (area.with_width(width - 1), area.clip_left(width)),
-        FileTreePosition::Right => (
-            area.clip_left(area.width - width + 1),
-            area.clip_right(width),
-        ),
+    let size = size.clamp(min_dock, room);
+    Some(match side {
+        Direction::Left => (area.with_width(size - 1), area.clip_left(size)),
+        Direction::Right => (area.clip_left(area.width - size + 1), area.clip_right(size)),
+        Direction::Up => (area.with_height(size), area.clip_top(size)),
+        Direction::Down => (area.clip_top(area.height - size), area.clip_bottom(size)),
     })
 }
 
@@ -89,12 +104,23 @@ pub enum Layout {
     // could explore stacked/tabbed
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
     Up,
     Down,
     Left,
     Right,
+}
+
+impl Direction {
+    fn opposite(self) -> Self {
+        match self {
+            Self::Up => Self::Down,
+            Self::Down => Self::Up,
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -137,45 +163,61 @@ impl Tree {
             area,
             nodes,
             stack: Vec::new(),
-            dock: None,
+            docks: Vec::new(),
+            previous_split: None,
         }
     }
 
-    /// Adds a view beside the splits. It doesn't get focus.
-    pub fn dock(&mut self, view: View, position: FileTreePosition, width: u16) -> ViewId {
+    /// Adds a view beside the splits. It doesn't get focus. There can be one of each kind.
+    pub fn dock(&mut self, kind: DockKind, view: View, side: Direction, size: u16) -> ViewId {
+        debug_assert!(self.docked(kind).is_none());
         let node = self.nodes.insert(Node::view(view));
         self.nodes[node].parent = node;
         self.get_mut(node).id = node;
-        self.dock = Some(Dock {
+        let index = self.docks.partition_point(|dock| dock.kind < kind);
+        let dock = Dock {
+            kind,
             view: node,
-            position,
-            width,
-            previous: None,
-        });
+            side,
+            size,
+        };
+        self.docks.insert(index, dock);
         self.recalculate();
         node
     }
 
-    /// The view beside the splits.
-    pub fn docked(&self) -> Option<ViewId> {
-        self.dock.as_ref().map(|dock| dock.view)
+    /// The view of this kind beside the splits.
+    pub fn docked(&self, kind: DockKind) -> Option<ViewId> {
+        let dock = self.docks.iter().find(|dock| dock.kind == kind);
+        dock.map(|dock| dock.view)
+    }
+
+    /// The kind of the dock that the view is in.
+    pub fn dock_kind(&self, view: ViewId) -> Option<DockKind> {
+        let dock = self.docks.iter().find(|dock| dock.view == view);
+        dock.map(|dock| dock.kind)
     }
 
     pub fn is_docked(&self, view: ViewId) -> bool {
-        self.docked() == Some(view)
+        self.dock_kind(view).is_some()
     }
 
-    /// Whether there is a docked view and the screen has room for it.
-    pub fn is_dock_visible(&self) -> bool {
-        self.docked()
-            .is_some_and(|view| self.get(view).area.width > 0)
+    /// Whether the screen has room for the view. This is always the case for splits.
+    pub fn is_visible(&self, view: ViewId) -> bool {
+        !self.is_docked(view) || self.get(view).area.width > 0
     }
 
-    pub fn set_dock_layout(&mut self, position: FileTreePosition, width: u16) -> bool {
-        match &mut self.dock {
-            Some(dock) if (dock.position, dock.width) != (position, width) => {
-                dock.position = position;
-                dock.width = width;
+    /// The docks that there is room for, from the outermost to the innermost.
+    fn visible_docks(&self) -> impl DoubleEndedIterator<Item = &Dock> {
+        let docks = self.docks.iter();
+        docks.filter(|dock| self.is_visible(dock.view))
+    }
+
+    pub fn set_dock_layout(&mut self, kind: DockKind, side: Direction, size: u16) -> bool {
+        match self.docks.iter_mut().find(|dock| dock.kind == kind) {
+            Some(dock) if (dock.side, dock.size) != (side, size) => {
+                dock.side = side;
+                dock.size = size;
                 self.recalculate();
                 true
             }
@@ -183,29 +225,40 @@ impl Tree {
         }
     }
 
-    /// The dock if it's in `direction` of the splits.
-    pub fn dock_in_direction(&self, direction: Direction) -> Option<ViewId> {
-        let dock = self.dock.as_ref().filter(|_| self.is_dock_visible())?;
-        matches!(
-            (direction, dock.position),
-            (Direction::Left, FileTreePosition::Left) | (Direction::Right, FileTreePosition::Right)
-        )
-        .then_some(dock.view)
-    }
-
-    /// Remembers the split to return to from the dock.
-    pub(crate) fn set_previous_split(&mut self, view: ViewId) {
-        if let Some(dock) = &mut self.dock {
-            dock.previous = Some(view);
-        }
-    }
-
-    /// The focused split, or the one that had focus before the dock.
-    pub fn focused_split(&self) -> Option<ViewId> {
-        let Some(dock) = self.dock.as_ref().filter(|dock| dock.view == self.focus) else {
-            return self.try_get(self.focus).map(|view| view.id);
+    /// The split or dock to go to from `view`.
+    pub fn find_in_direction(&self, view: ViewId, direction: Direction) -> Option<ViewId> {
+        let on_this_side = |dock: &&Dock| dock.side == direction;
+        let Some(dock) = self.docks.iter().find(|dock| dock.view == view) else {
+            return self.find_split_in_direction(view, direction).or_else(|| {
+                let mut docks = self.visible_docks().rev();
+                docks.find(on_this_side).map(|dock| dock.view)
+            });
         };
-        dock.previous
+        if direction == dock.side.opposite() {
+            // another dock can be between this one and the splits
+            return self
+                .visible_docks()
+                .find(|other| other.kind > dock.kind && other.side == dock.side)
+                .map(|dock| dock.view)
+                .or_else(|| self.focused_split());
+        }
+        let mut outer = self.visible_docks().rev();
+        outer
+            .find(|other| other.kind < dock.kind && on_this_side(other))
+            .map(|dock| dock.view)
+    }
+
+    /// Remembers the split to return to from a dock.
+    pub(crate) fn set_previous_split(&mut self, view: ViewId) {
+        self.previous_split = Some(view);
+    }
+
+    /// The focused split, or the one that had focus before a dock.
+    pub fn focused_split(&self) -> Option<ViewId> {
+        if !self.is_docked(self.focus) {
+            return self.try_get(self.focus).map(|view| view.id);
+        }
+        self.previous_split
             .filter(|&view| self.try_get(view).is_some())
             .or_else(|| self.traverse().next().map(|(id, _)| id))
     }
@@ -365,8 +418,10 @@ impl Tree {
 
     pub fn remove(&mut self, index: ViewId) {
         if self.is_docked(index) {
-            self.leave_dock();
-            self.dock = None;
+            if self.focus == index {
+                self.leave_dock();
+            }
+            self.docks.retain(|dock| dock.view != index);
             self.nodes.remove(index);
             self.recalculate();
             return;
@@ -478,11 +533,13 @@ impl Tree {
 
     pub fn recalculate(&mut self) {
         let mut splits_area = self.area;
-        if let Some(dock) = &self.dock {
-            let (view, position, width) = (dock.view, dock.position, dock.width);
-            let areas = dock_areas(self.area, position, width);
+        for index in 0..self.docks.len() {
+            let Dock {
+                view, side, size, ..
+            } = self.docks[index];
+            let areas = dock_areas(splits_area, side, size);
             // a view without an area isn't drawn
-            let (dock_area, rest) = areas.unwrap_or((Rect::default(), self.area));
+            let (dock_area, rest) = areas.unwrap_or((Rect::default(), splits_area));
             self.get_mut(view).area = dock_area;
             splits_area = rest;
         }
@@ -679,13 +736,20 @@ impl Tree {
         Some(child_id)
     }
 
-    /// The view before the focused one. The dock comes before the first split.
+    /// The views in the order that the focus goes through them: the splits, then the docks.
+    fn focus_order(&self) -> Vec<ViewId> {
+        let splits = self.traverse().map(|(id, _)| id);
+        splits
+            .chain(self.visible_docks().map(|dock| dock.view))
+            .collect()
+    }
+
+    /// The view before the focused one.
     pub fn prev(&self) -> ViewId {
-        let first = self.traverse().next().map(|(id, _)| id);
-        match self.docked() {
-            Some(dock) if first == Some(self.focus) && self.is_dock_visible() => dock,
-            _ => self.prev_split(),
-        }
+        let views = self.focus_order();
+        let current = views.iter().position(|&id| id == self.focus);
+        let index = current.unwrap_or(0).checked_sub(1);
+        views[index.unwrap_or(views.len() - 1)]
     }
 
     fn prev_split(&self) -> ViewId {
@@ -708,31 +772,11 @@ impl Tree {
         }
     }
 
-    /// The view after the focused one. The dock comes after the last split.
+    /// The view after the focused one.
     pub fn next(&self) -> ViewId {
-        let last = self.traverse().next_back().map(|(id, _)| id);
-        if let Some(dock) = self.docked() {
-            if last == Some(self.focus) && self.is_dock_visible() {
-                return dock;
-            }
-        }
-
-        // This function is very dumb, but that's because we don't store any parent links.
-        // (we'd be able to go parent.next_sibling() recursively until we find something)
-        // For now that's okay though, since it's unlikely you'll be able to open a large enough
-        // number of splits to notice.
-
-        let mut views = self
-            .traverse()
-            .skip_while(|&(id, _view)| id != self.focus)
-            .skip(1); // Skip focused value
-        if let Some((id, _)) = views.next() {
-            id
-        } else {
-            // extremely crude, take the first item again
-            let (key, _) = self.traverse().next().unwrap();
-            key
-        }
+        let views = self.focus_order();
+        let current = views.iter().position(|&id| id == self.focus);
+        views[current.map_or(0, |index| index + 1) % views.len()]
     }
 
     pub fn transpose(&mut self) {
@@ -881,7 +925,7 @@ mod test {
 
     #[test]
     fn dock_leaves_room_for_the_splits() {
-        use FileTreePosition::*;
+        use Direction::*;
         let area = Rect::new(0, 1, 100, 10);
         assert_eq!(
             dock_areas(area, Left, 30),
@@ -899,6 +943,19 @@ mod test {
         for (width, height) in [(29, 10), (100, 1), (0, 0)] {
             assert_eq!(dock_areas(Rect::new(0, 0, width, height), Left, 30), None);
         }
+
+        assert_eq!(
+            dock_areas(area, Down, 4),
+            Some((Rect::new(0, 7, 100, 4), Rect::new(0, 1, 100, 6)))
+        );
+        assert_eq!(
+            dock_areas(area, Up, 4),
+            Some((Rect::new(0, 1, 100, 4), Rect::new(0, 5, 100, 6)))
+        );
+        for (height, splits) in [(0, 10 - MIN_DOCK_HEIGHT), (u16::MAX, MIN_SPLITS_HEIGHT)] {
+            assert_eq!(dock_areas(area, Down, height).unwrap().1.height, splits);
+        }
+        assert_eq!(dock_areas(Rect::new(0, 0, 100, 5), Down, 4), None);
     }
 
     #[test]
@@ -906,7 +963,7 @@ mod test {
         let view = || View::new(DocumentId::default(), GutterConfig::default());
         let mut tree = Tree::new(Rect::new(0, 0, 100, 10));
         let first = tree.insert(view());
-        let dock = tree.dock(view(), FileTreePosition::Left, 30);
+        let dock = tree.dock(DockKind::FileTree, view(), Direction::Left, 30);
         assert_eq!(tree.focus, first);
         assert_eq!(tree.get(first).area, Rect::new(30, 0, 70, 10));
         assert_eq!(tree.traverse().count(), 1);
@@ -929,8 +986,8 @@ mod test {
         assert_eq!(tree.prev(), dock);
         tree.focus = dock;
         assert_eq!((tree.next(), tree.prev()), (first, second));
-        assert_eq!(tree.dock_in_direction(Direction::Left), Some(dock));
-        assert_eq!(tree.dock_in_direction(Direction::Right), None);
+        assert_eq!(tree.find_in_direction(dock, Direction::Left), None);
+        assert_eq!(tree.find_in_direction(first, Direction::Left), Some(dock));
 
         // the split to return to is gone
         tree.set_previous_split(third);
@@ -939,8 +996,67 @@ mod test {
         assert_eq!(tree.focused_split(), Some(first));
         tree.remove(dock);
         assert_eq!(tree.focus, first);
-        assert_eq!(tree.docked(), None);
+        assert_eq!(tree.docked(DockKind::FileTree), None);
         assert_eq!(tree.get(first).area.x, 0);
+    }
+
+    #[test]
+    fn docks_beside_each_other() {
+        use Direction::*;
+        let view = || View::new(DocumentId::default(), GutterConfig::default());
+        let mut tree = Tree::new(Rect::new(0, 0, 100, 20));
+        let split = tree.insert(view());
+        // the order doesn't matter
+        let terminal = tree.dock(DockKind::Terminal, view(), Down, 5);
+        let files = tree.dock(DockKind::FileTree, view(), Left, 30);
+        assert_eq!(tree.get(files).area, Rect::new(0, 0, 29, 20));
+        assert_eq!(tree.get(terminal).area, Rect::new(30, 15, 70, 5));
+        assert_eq!(tree.get(split).area, Rect::new(30, 0, 70, 15));
+
+        let check = |tree: &mut Tree, expected: [(ViewId, [Option<ViewId>; 4]); 3]| {
+            for (from, targets) in expected {
+                tree.focus = from;
+                let found = [Left, Down, Up, Right].map(|dir| tree.find_in_direction(from, dir));
+                assert_eq!(found, targets, "from {from:?}");
+            }
+        };
+        let expected = [
+            (split, [Some(files), Some(terminal), None, None]),
+            (files, [None, None, None, Some(split)]),
+            (terminal, [Some(files), None, Some(split), None]),
+        ];
+        check(&mut tree, expected);
+
+        // both on the same side
+        assert!(tree.set_dock_layout(DockKind::Terminal, Left, 40));
+        assert_eq!(tree.get(terminal).area, Rect::new(30, 0, 39, 20));
+        assert_eq!(tree.get(split).area, Rect::new(70, 0, 30, 20));
+        let expected = [
+            (split, [Some(terminal), None, None, None]),
+            (files, [None, None, None, Some(terminal)]),
+            (terminal, [Some(files), None, None, Some(split)]),
+        ];
+        check(&mut tree, expected);
+
+        for (from, next) in [(split, files), (files, terminal), (terminal, split)] {
+            tree.focus = from;
+            assert_eq!(tree.next(), next);
+            tree.focus = next;
+            assert_eq!(tree.prev(), from);
+        }
+
+        // removing one that doesn't have the focus doesn't move it
+        tree.focus = terminal;
+        tree.remove(files);
+        assert_eq!(tree.focus, terminal);
+        assert_eq!(tree.get(terminal).area.x, 0);
+
+        // no room
+        tree.resize(Rect::new(0, 0, 25, 20));
+        assert!(!tree.is_visible(terminal));
+        assert_eq!(tree.find_in_direction(split, Left), None);
+        tree.focus = split;
+        assert_eq!(tree.next(), split);
     }
 
     #[test]

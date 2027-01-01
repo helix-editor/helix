@@ -40,13 +40,16 @@ use helix_core::{
     indent::{auto_detect_indent_style, IndentStyle},
     line_ending::auto_detect_line_ending,
     syntax::{self, config::LanguageConfiguration},
-    ChangeSet, Diagnostic, LineEnding, Range, Rope, RopeBuilder, Selection, Syntax, Transaction,
+    Change, ChangeSet, Diagnostic, LineEnding, Range, Rope, RopeBuilder, Selection, Syntax,
+    Transaction,
 };
 
 use crate::{
     editor::Config,
     events::{DocumentDidChange, SelectionDidChange},
     expansion,
+    graphics::Style,
+    tree::DockKind,
     view::ViewPosition,
     DocumentId, Editor, Theme, View, ViewId,
 };
@@ -110,6 +113,29 @@ impl Serialize for Mode {
         serializer.collect_str(self)
     }
 }
+/// What a document needs to be the content of a pane beside the splits.
+#[derive(Debug)]
+pub struct Pane {
+    pub kind: DockKind,
+    /// Shown in the statusline.
+    pub name: String,
+    /// The styles of the text, each with the char index that it starts at. Used instead of syntax
+    /// highlighting by the terminal.
+    pub styles: Vec<(usize, Style)>,
+    rejected_edit: bool,
+}
+
+impl Pane {
+    pub fn new(kind: DockKind, name: String) -> Self {
+        Self {
+            kind,
+            name,
+            styles: Vec::new(),
+            rejected_edit: false,
+        }
+    }
+}
+
 /// A snapshot of the text of a document that we want to write out to disk
 #[derive(Debug, Clone)]
 pub struct DocumentSavedEvent {
@@ -192,8 +218,8 @@ pub struct Document {
     // it back as it separated from the edits. We could split out the parts manually but that will
     // be more troublesome.
     pub history: Cell<History>,
-    /// The name of the directory if this is the listing of the file tree.
-    pub file_tree: Option<String>,
+    /// Set if this is the content of a pane beside the splits, which isn't a buffer to the user.
+    pub pane: Option<Pane>,
     pub config: Arc<dyn DynAccess<Config>>,
 
     savepoints: Vec<Weak<SavePoint>>,
@@ -788,7 +814,7 @@ impl Document {
             savepoints: Vec::new(),
             last_saved_time: SystemTime::now(),
             last_saved_revision: 0,
-            file_tree: None,
+            pane: None,
             modified_since_accessed: false,
             language_servers: HashMap::new(),
             diff_handle: None,
@@ -1725,6 +1751,13 @@ impl Document {
         view_id: ViewId,
         emit_lsp_notification: bool,
     ) -> bool {
+        if self.is_terminal() && !transaction.changes().is_empty() {
+            if let Some(pane) = &mut self.pane {
+                pane.rejected_edit = true;
+            }
+            return false;
+        }
+
         // store the state just before any changes are made. This allows us to undo to the
         // state just before a transaction was applied.
         if self.changes.is_empty() && !transaction.changes().is_empty() {
@@ -2226,16 +2259,59 @@ impl Document {
     }
 
     pub fn display_name(&self) -> Cow<'_, str> {
-        if let Some(name) = &self.file_tree {
-            return name.into();
+        if let Some(pane) = &self.pane {
+            return pane.name.as_str().into();
         }
         self.relative_path()
             .map_or_else(|| SCRATCH_BUFFER_NAME.into(), |path| path.to_string_lossy())
     }
 
-    /// Whether this is the listing of the file tree, which isn't a buffer to the user.
+    /// Whether this is the content of a pane beside the splits, which isn't a buffer to the user.
+    pub fn is_pane(&self) -> bool {
+        self.pane.is_some()
+    }
+
+    fn is_pane_of(&self, kind: DockKind) -> bool {
+        self.pane.as_ref().is_some_and(|pane| pane.kind == kind)
+    }
+
+    /// Whether this is the listing of the file tree.
     pub fn is_file_tree(&self) -> bool {
-        self.file_tree.is_some()
+        self.is_pane_of(DockKind::FileTree)
+    }
+
+    /// Whether this is the output of the terminal.
+    pub fn is_terminal(&self) -> bool {
+        self.is_pane_of(DockKind::Terminal)
+    }
+
+    /// Updates the output of the terminal. This can't be undone. All selections and the jumps of
+    /// `view` stay on their text.
+    pub fn update_terminal(
+        &mut self,
+        view: &mut View,
+        changes: Vec<Change>,
+        styles: Vec<(usize, Style)>,
+    ) {
+        debug_assert!(self.is_terminal());
+        if let Some(pane) = &mut self.pane {
+            pane.styles = styles;
+        }
+        if changes.is_empty() {
+            return;
+        }
+        let transaction = Transaction::change(&self.text, changes.into_iter());
+        self.apply_impl(&transaction, view.id, false);
+        self.changes = ChangeSet::new(self.text.slice(..));
+        self.modified_since_accessed = false;
+        view.jumps.map(self.id, transaction.changes(), &self.text);
+        view.object_selections.clear();
+    }
+
+    /// Whether a command tried to edit the output of the terminal since the last call.
+    pub fn take_rejected_edit(&mut self) -> bool {
+        let pane = self.pane.as_mut();
+        pane.is_some_and(|pane| mem::take(&mut pane.rejected_edit))
     }
 
     // transact(Fn) ?
@@ -2453,6 +2529,19 @@ impl Document {
     }
 
     pub fn text_format(&self, mut viewport_width: u16, theme: Option<&Theme>) -> TextFormat {
+        if self.is_terminal() {
+            // wrap like a terminal does: after the last column, also within words
+            return TextFormat {
+                soft_wrap: viewport_width > 1,
+                tab_width: self.tab_width() as u16,
+                max_wrap: 0,
+                max_indent_retain: 0,
+                wrap_indicator: "".into(),
+                wrap_indicator_highlight: None,
+                viewport_width,
+                soft_wrap_at_text_width: true,
+            };
+        }
         let config = self.config.load();
         let text_width = self.text_width();
         let mut soft_wrap_at_text_width = self

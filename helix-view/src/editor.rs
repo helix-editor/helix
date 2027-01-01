@@ -2,7 +2,8 @@ use crate::{
     annotations::diagnostics::{DiagnosticFilter, InlineDiagnosticsConfig},
     clipboard::ClipboardProvider,
     document::{
-        DocumentOpenError, DocumentSavedEventFuture, DocumentSavedEventResult, Mode, SavePoint,
+        DocumentOpenError, DocumentSavedEventFuture, DocumentSavedEventResult, Mode, Pane,
+        SavePoint,
     },
     events::{DocumentDidClose, DocumentDidOpen, DocumentFocusLost},
     graphics::{CursorKind, Rect},
@@ -11,7 +12,7 @@ use crate::{
     input::KeyEvent,
     register::Registers,
     theme::{self, Theme},
-    tree::{self, Tree},
+    tree::{self, DockKind, Tree},
     view::Jump,
     Document, DocumentId, View, ViewId,
 };
@@ -295,6 +296,79 @@ pub enum FileTreePosition {
     Right,
 }
 
+impl From<FileTreePosition> for tree::Direction {
+    fn from(position: FileTreePosition) -> Self {
+        match position {
+            FileTreePosition::Left => Self::Left,
+            FileTreePosition::Right => Self::Right,
+        }
+    }
+}
+
+/// Options for the terminal pane.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default, deny_unknown_fields)]
+pub struct TerminalPaneConfig {
+    /// The side of the editor that the pane is docked to. Defaults to bottom.
+    pub position: TerminalPosition,
+    /// The height of the pane in lines, including its statusline, if it's above or below the
+    /// editor. Defaults to 15.
+    pub height: u16,
+    /// The width of the pane in columns, including its border, if it's on the left or right.
+    /// Defaults to 80.
+    pub width: u16,
+    /// The program to run and its arguments. Defaults to the user's shell.
+    pub shell: Vec<String>,
+    /// How many lines to keep that were scrolled off the screen. Defaults to 10000.
+    pub scrollback: usize,
+    /// Whether Escape goes to normal mode unless the program uses the alternate screen, like most
+    /// full screen programs do. If not, it always goes to the program. Defaults to true.
+    pub escape_to_normal_mode: bool,
+}
+
+impl Default for TerminalPaneConfig {
+    fn default() -> Self {
+        Self {
+            position: TerminalPosition::default(),
+            height: 15,
+            width: 80,
+            shell: Vec::new(),
+            scrollback: 10_000,
+            escape_to_normal_mode: true,
+        }
+    }
+}
+
+impl TerminalPaneConfig {
+    fn size(&self) -> u16 {
+        match self.position {
+            TerminalPosition::Bottom | TerminalPosition::Top => self.height,
+            TerminalPosition::Left | TerminalPosition::Right => self.width,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalPosition {
+    #[default]
+    Bottom,
+    Top,
+    Left,
+    Right,
+}
+
+impl From<TerminalPosition> for tree::Direction {
+    fn from(position: TerminalPosition) -> Self {
+        match position {
+            TerminalPosition::Bottom => Self::Down,
+            TerminalPosition::Top => Self::Up,
+            TerminalPosition::Left => Self::Left,
+            TerminalPosition::Right => Self::Right,
+        }
+    }
+}
+
 fn serialize_alphabet<S>(alphabet: &[char], serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
@@ -396,6 +470,7 @@ pub struct Config {
     pub file_picker: FilePickerConfig,
     pub file_explorer: FileExplorerConfig,
     pub file_tree: FileTreeConfig,
+    pub terminal_pane: TerminalPaneConfig,
     /// Configuration of the statusline elements
     pub statusline: StatusLineConfig,
     /// Shape for cursor in each mode
@@ -1209,6 +1284,7 @@ impl Default for Config {
             file_picker: FilePickerConfig::default(),
             file_explorer: FileExplorerConfig::default(),
             file_tree: FileTreeConfig::default(),
+            terminal_pane: TerminalPaneConfig::default(),
             statusline: StatusLineConfig::default(),
             cursor_shape: CursorShapeConfig::default(),
             true_color: false,
@@ -1323,6 +1399,8 @@ pub struct Editor {
 
     pub idle_timer: Pin<Box<Sleep>>,
     redraw_timer: Pin<Box<Sleep>>,
+    /// When the editor was last redrawn because of a request.
+    last_redraw: Instant,
     last_motion: Option<Motion>,
     pub last_completion: Option<CompleteAction>,
     pub last_cwd: Option<PathBuf>,
@@ -1405,6 +1483,14 @@ impl Action {
     }
 }
 
+fn pane_gutters(kind: DockKind) -> GutterConfig {
+    match kind {
+        DockKind::FileTree => vec![GutterType::Spacer].into(),
+        // the program uses the full width
+        DockKind::Terminal => Vec::new().into(),
+    }
+}
+
 /// A change to a file that language servers are told about.
 #[derive(Debug, Clone, Copy)]
 pub enum FileOperation<'a> {
@@ -1479,6 +1565,7 @@ impl Editor {
             autoinfo: None,
             idle_timer: Box::pin(sleep(conf.idle_timeout)),
             redraw_timer: Box::pin(sleep(Duration::MAX)),
+            last_redraw: Instant::now(),
             last_motion: None,
             last_completion: None,
             last_cwd: None,
@@ -1930,13 +2017,11 @@ impl Editor {
             }
         }
 
-        let docked = self.tree.docked();
         for (view, _) in self.tree.views_mut() {
             let doc = doc_mut!(self, &view.doc);
-            view.gutters = if docked == Some(view.id) {
-                vec![GutterType::Spacer].into()
-            } else {
-                config.gutters.clone()
+            view.gutters = match &doc.pane {
+                Some(pane) => pane_gutters(pane.kind),
+                None => config.gutters.clone(),
             };
             view.ensure_cursor_in_view(doc, config.scrolloff)
         }
@@ -1963,9 +2048,9 @@ impl Editor {
             return;
         }
 
-        // The file tree stays in its pane, and documents open in the splits.
-        if self.documents[&id].is_file_tree() {
-            if let Some(view_id) = self.tree.docked() {
+        // Panes stay where they are, and documents open in the splits.
+        if let Some(pane) = &self.documents[&id].pane {
+            if let Some(view_id) = self.tree.docked(pane.kind) {
                 self.focus(view_id);
             }
             return;
@@ -2136,29 +2221,53 @@ impl Editor {
             self.config.clone(),
             self.syn_loader.clone(),
         );
-        doc.file_tree = Some(name);
+        doc.pane = Some(Pane::new(DockKind::FileTree, name));
         doc.line_ending = helix_core::LineEnding::LF;
         doc.indent_style = helix_core::indent::IndentStyle::Spaces(2);
         let doc_id = self.new_document(doc);
 
-        let mut view = View::new(doc_id, vec![GutterType::Spacer].into());
-        let view_id = if let Some(view_id) = self.tree.docked() {
+        let mut view = View::new(doc_id, pane_gutters(DockKind::FileTree));
+        let view_id = if let Some(view_id) = self.tree.docked(DockKind::FileTree) {
             let docked = self.tree.get_mut(view_id);
             view.id = view_id;
             view.area = docked.area;
             let old = std::mem::replace(docked, view);
-            self.remove_file_tree_document(old.doc);
+            self.remove_pane_document(old.doc);
             view_id
         } else {
             let config = self.config().file_tree.clone();
-            self.tree.dock(view, config.position, config.width)
+            let side = config.position.into();
+            self.tree.dock(DockKind::FileTree, view, side, config.width)
         };
         doc_mut!(self, &doc_id).ensure_view_init(view_id);
         self._refresh();
         (view_id, doc_id)
     }
 
-    fn remove_file_tree_document(&mut self, doc_id: DocumentId) {
+    /// Opens an empty pane for the output of a terminal, which must not be open yet.
+    pub fn open_terminal_pane(&mut self, name: String) -> (ViewId, DocumentId) {
+        let mut doc = Document::from(
+            "\n".into(),
+            None,
+            self.config.clone(),
+            self.syn_loader.clone(),
+        );
+        doc.pane = Some(Pane::new(DockKind::Terminal, name));
+        doc.line_ending = helix_core::LineEnding::LF;
+        let doc_id = self.new_document(doc);
+
+        let view = View::new(doc_id, pane_gutters(DockKind::Terminal));
+        let config = self.config().terminal_pane.clone();
+        let side = config.position.into();
+        let view_id = self
+            .tree
+            .dock(DockKind::Terminal, view, side, config.size());
+        doc_mut!(self, &doc_id).ensure_view_init(view_id);
+        self._refresh();
+        (view_id, doc_id)
+    }
+
+    fn remove_pane_document(&mut self, doc_id: DocumentId) {
         self.saves.remove(&doc_id);
         self.documents.remove(&doc_id);
     }
@@ -2219,10 +2328,13 @@ impl Editor {
         for doc in self.documents_mut() {
             doc.remove_view(id);
         }
-        let listing = self.tree.is_docked(id).then(|| self.tree.get(id).doc);
+        let pane = self.tree.is_docked(id).then(|| self.tree.get(id).doc);
+        if pane.is_some() && self.tree.focus == id {
+            self.mode = Mode::Normal;
+        }
         self.tree.remove(id);
-        if let Some(doc_id) = listing {
-            self.remove_file_tree_document(doc_id);
+        if let Some(doc_id) = pane {
+            self.remove_pane_document(doc_id);
         }
         self._refresh();
     }
@@ -2284,7 +2396,7 @@ impl Editor {
             let doc_id = self
                 .documents
                 .iter()
-                .find(|(_, doc)| !doc.is_file_tree())
+                .find(|(_, doc)| !doc.is_pane())
                 .map(|(&doc_id, _)| doc_id)
                 .unwrap_or_else(|| {
                     self.new_document(Document::default(
@@ -2345,12 +2457,21 @@ impl Editor {
 
     pub fn resize(&mut self, area: Rect) {
         let config = self.config();
-        let (position, width) = (config.file_tree.position, config.file_tree.width);
-        if self.tree.resize(area) | self.tree.set_dock_layout(position, width) {
+        let (files, terminal) = (&config.file_tree, &config.terminal_pane);
+        let is_changed = self.tree.resize(area)
+            | self
+                .tree
+                .set_dock_layout(DockKind::FileTree, files.position.into(), files.width)
+            | self.tree.set_dock_layout(
+                DockKind::Terminal,
+                terminal.position.into(),
+                terminal.size(),
+            );
+        if is_changed {
             self._refresh();
-        };
+        }
         // don't type into a pane that there is no room for
-        if self.tree.is_docked(self.tree.focus) && !self.tree.is_dock_visible() {
+        if !self.tree.is_empty() && !self.tree.is_visible(self.tree.focus) {
             if let Some(view_id) = self.tree.focused_split() {
                 self.focus(view_id);
             }
@@ -2368,7 +2489,7 @@ impl Editor {
         doc.append_changes_to_history(view);
         self.ensure_cursor_in_view(view_id);
 
-        if self.tree.is_docked(view_id) {
+        if !self.tree.is_docked(self.tree.focus) {
             self.tree.set_previous_split(self.tree.focus);
         }
         let prev_id = std::mem::replace(&mut self.tree.focus, view_id);
@@ -2390,20 +2511,8 @@ impl Editor {
     }
 
     pub fn focus_direction(&mut self, direction: tree::Direction) {
-        use tree::Direction::{Left, Right};
         let current_view = self.tree.focus;
-        let next = if self.tree.is_docked(current_view) {
-            // back to the split that had focus before
-            let is_away = self.tree.dock_in_direction(direction).is_some();
-            self.tree
-                .focused_split()
-                .filter(|_| matches!(direction, Left | Right) && !is_away)
-        } else {
-            self.tree
-                .find_split_in_direction(current_view, direction)
-                .or_else(|| self.tree.dock_in_direction(direction))
-        };
-        if let Some(id) = next {
+        if let Some(id) = self.tree.find_in_direction(current_view, direction) {
             self.focus(id)
         }
     }
@@ -2581,7 +2690,10 @@ impl Editor {
                 _ = helix_event::redraw_requested() => {
                     if  !self.needs_redraw{
                         self.needs_redraw = true;
-                        let timeout = Instant::now() + Duration::from_millis(33);
+                        // Don't delay the first of a series of redraws much, which is what makes
+                        // typing in the terminal pane feel slow.
+                        let timeout = (Instant::now() + Duration::from_millis(3))
+                            .max(self.last_redraw + Duration::from_millis(33));
                         if timeout < self.idle_timer.deadline() && timeout < self.redraw_timer.deadline(){
                             self.redraw_timer.as_mut().reset(timeout)
                         }
@@ -2589,6 +2701,7 @@ impl Editor {
                 }
 
                 _ = &mut self.redraw_timer  => {
+                    self.last_redraw = Instant::now();
                     self.redraw_timer.as_mut().reset(Instant::now() + Duration::from_secs(86400 * 365 * 30));
                     return EditorEvent::Redraw
                 }

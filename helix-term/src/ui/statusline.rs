@@ -72,6 +72,17 @@ pub fn render(context: &mut RenderContext, viewport: Rect, surface: &mut Surface
         ];
         statusline.center = Vec::new();
         statusline.right = Vec::new();
+    } else if context.doc.is_terminal() {
+        statusline.left = vec![StatusLineElementID::Mode, StatusLineElementID::FileName];
+        statusline.center = Vec::new();
+        statusline.right = vec![
+            StatusLineElementID::Selections,
+            StatusLineElementID::Position,
+        ];
+        if context.focused && context.editor.mode() == Mode::Insert {
+            // the document isn't what is shown
+            statusline.right = Vec::new();
+        }
     }
 
     for element_id in &statusline.left {
