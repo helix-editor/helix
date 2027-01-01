@@ -27,3 +27,18 @@
 
 ### Building
 - Set `HELIX_DISABLE_AUTO_GRAMMAR_BUILD=1` when running several cargo builds at once. Otherwise they fetch the same grammar repositories and can fail.
+- `cargo integration-test` runs two binaries: `integration` and `file_tree`. Plain `cargo test --workspace` runs neither.
+- Clippy is clean without features. With `--features integration` it also reports older problems in the upstream test helpers.
+
+### Lessons
+- **A pane should be a real view and document.** The first file tree had its own key handling, and every Helix feature had to be rebuilt or blocked. As a docked view it got modes, multicursor, search and undo for free. Probably the right start for the terminal pane too: the dock in `tree.rs` holds only one view so far, so a second pane needs that extended.
+- **Popups that ask something must open synchronously.** `cx.jobs.callback` runs later, so keys typed right after `:w` went to the pane instead of the popup. Typable commands can use `cx.jobs.after_event`, static commands `cx.callback`.
+- **Undo history is a good place to hang extra state.** `History::revision` gives the parent and the changes of a revision, so state per revision survives undo and redo. Only committed changes are in there: in insert mode they aren't yet.
+- **A document without a path is treated as a scratch buffer** by the buffer picker, bufferline, `gn`/`gp`, `:bca`, `:wa`, `:reload-all` and more. Each needs a check if a pane's document shouldn't show up there.
+- **Last-view checks** have to count `Tree::traverse()`, not `views()`, or a docked pane keeps `:q` from noticing that it closes the last split.
+- **Integration tests:** they end with `:q!`, so a test that leaves splits or a focused pane open has to quit with `:qa!` itself. The working directory is shared by all tests in a binary. Searches use smart case, so `/README` is case-sensitive.
+- **Trying it by hand:** run `hx` in tmux with its own socket (`tmux -L name`), `send-keys` and `capture-pane -p`. Use a temporary directory for anything that changes files.
+
+### Known problems
+- Debug builds panic in `helix-term/src/ui/text_decorations/diagnostics.rs` (add overflow) when the terminal shrinks to one row. It happens without the file tree too, and isn't fixed.
+- Renaming in the file tree with a running language server hasn't been tried by hand. It uses the same code as `:move`.
