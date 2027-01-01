@@ -7,7 +7,7 @@ use crate::{
     keymap::{KeymapResult, Keymaps},
     ui::{
         document::{render_document, LinePos, TextRenderer},
-        file_tree::{FileTree, Outcome},
+        file_tree::FileTree,
         statusline,
         text_decorations::{self, Decoration, DecorationManager, InlineDiagnostics},
         Completion, ProgressSpinners,
@@ -17,6 +17,7 @@ use crate::{
 use helix_core::{
     diagnostic::NumberOrString,
     graphemes::{next_grapheme_boundary, prev_grapheme_boundary},
+    line_ending::line_end_char_index,
     movement::Direction,
     syntax::{self, OverlayHighlights},
     text_annotations::TextAnnotations,
@@ -26,11 +27,11 @@ use helix_core::{
 use helix_view::{
     annotations::diagnostics::DiagnosticFilter,
     document::{Mode, SCRATCH_BUFFER_NAME},
-    editor::{Action, CompleteAction, CursorShapeConfig, FileTreePosition},
+    editor::{CompleteAction, CursorShapeConfig},
     graphics::{Color, CursorKind, Modifier, Rect, Style},
     input::{KeyEvent, MouseButton, MouseEvent, MouseEventKind},
     keyboard::{KeyCode, KeyModifiers},
-    tree, Document, Editor, Theme, View, ViewId,
+    Document, Editor, Theme, View, ViewId,
 };
 use std::{mem::take, num::NonZeroUsize, ops, path::PathBuf, rc::Rc};
 
@@ -43,34 +44,10 @@ pub struct EditorView {
     pub(crate) last_insert: (commands::MappableCommand, Vec<InsertEvent>),
     pub(crate) completion: Option<Completion>,
     spinners: ProgressSpinners,
-    file_tree: FileTree,
+    pub(super) file_tree: FileTree,
     /// Tracks if the terminal window is focused by reaction to terminal focus events
     terminal_focused: bool,
 }
-
-/// The commands that can be run with the normal mode keymap while the file tree has focus.
-const FILE_TREE_COMMANDS: &[&str] = &[
-    "toggle_file_tree",
-    "focus_file_tree",
-    "command_mode",
-    "command_palette",
-    "file_picker",
-    "file_picker_in_current_buffer_directory",
-    "file_picker_in_current_directory",
-    "file_explorer",
-    "file_explorer_in_current_buffer_directory",
-    "file_explorer_in_current_directory",
-    "buffer_picker",
-    "jumplist_picker",
-    "changed_file_picker",
-    "diagnostics_picker",
-    "workspace_diagnostics_picker",
-    "global_search",
-    "last_picker",
-    "record_macro",
-    "replay_macro",
-    "suspend",
-];
 
 #[derive(Debug, Clone)]
 pub enum InsertEvent {
@@ -121,7 +98,7 @@ impl EditorView {
         let text_annotations = view.text_annotations(doc, Some(theme));
         let mut decorations = DecorationManager::default();
 
-        if is_focused && config.cursorline {
+        if is_focused && (config.cursorline || doc.is_file_tree()) {
             decorations.add_decoration(Self::cursorline(doc, view, theme));
         }
 
@@ -164,6 +141,15 @@ impl EditorView {
             {
                 overlays.push(overlay);
             }
+        }
+
+        if doc.is_file_tree() {
+            overlays.extend(Self::directory_highlights(
+                doc,
+                view_offset.anchor,
+                inner.height,
+                theme,
+            ));
         }
 
         if let Some(overlay) = Self::doc_document_link_highlights(doc, theme) {
@@ -676,6 +662,28 @@ impl EditorView {
         Some(OverlayHighlights::single(highlight, pos..pos + 1))
     }
 
+    /// Highlights the directories in the lines of the file tree that are on the screen.
+    fn directory_highlights(
+        doc: &Document,
+        anchor: usize,
+        height: u16,
+        theme: &Theme,
+    ) -> Option<OverlayHighlights> {
+        let highlight = theme.find_highlight("ui.text.directory")?;
+        let text = doc.text().slice(..);
+        let first = text.char_to_line(anchor.min(text.len_chars()));
+        let ranges = (first..text.len_lines())
+            .take(height as usize)
+            .filter_map(|line| {
+                let start = text.line_to_char(line);
+                let end = line_end_char_index(&text, line);
+                let is_directory = end > start && text.char(end - 1) == '/';
+                is_directory.then_some(start..end)
+            })
+            .collect();
+        Some(OverlayHighlights::Homogeneous { highlight, ranges })
+    }
+
     pub fn tabstop_highlights(doc: &Document, theme: &Theme) -> Option<OverlayHighlights> {
         let snippet = doc.active_snippet.as_ref()?;
         let highlight = theme.find_highlight_exact("tabstop")?;
@@ -710,7 +718,7 @@ impl EditorView {
         let mut x = viewport.x;
         let current_doc = view!(editor).doc;
 
-        for doc in editor.documents() {
+        for doc in editor.documents().filter(|doc| !doc.is_file_tree()) {
             let fname = doc
                 .path()
                 .unwrap_or(&scratch)
@@ -969,6 +977,12 @@ impl EditorView {
         cxt.editor.autoinfo = self.keymaps.sticky().map(|node| node.infobox());
 
         let mut execute_command = |command: &commands::MappableCommand| {
+            if self
+                .file_tree
+                .handle_command(cxt.editor, command.name(), cxt.register)
+            {
+                return;
+            }
             command.execute(cxt);
             helix_event::dispatch(PostCommand { command, cx: cxt });
 
@@ -1055,6 +1069,7 @@ impl EditorView {
             }
             // special handling for repeat operator
             (key!('.'), _) if self.keymaps.pending().is_empty() => {
+                self.file_tree.mark_typed(cxt.editor);
                 for _ in 0..cxt.editor.count.map_or(1, NonZeroUsize::into) {
                     // first execute whatever put us into insert mode
                     self.last_insert.0.execute(cxt);
@@ -1099,6 +1114,13 @@ impl EditorView {
                         }
                     }
                 }
+                cxt.editor.count = None;
+            }
+            _ if self.keymaps.pending().is_empty()
+                && self.keymaps.sticky().is_none()
+                && !self.keymaps.contains_key(mode, event)
+                && self.file_tree.handle_key(cxt.editor, event) =>
+            {
                 cxt.editor.count = None;
             }
             _ => {
@@ -1184,242 +1206,13 @@ impl EditorView {
         on_next_key
     }
 
-    fn focus_view(&mut self, editor: &mut Editor, view_id: ViewId) {
+    pub(super) fn focus_view(&mut self, editor: &mut Editor, view_id: ViewId) {
         // Clear the completion first: `focus` commits the old view's changes, which
         // invalidates the completion's savepoint.
         if editor.tree.focus != view_id {
             self.clear_completion(editor);
         }
         editor.focus(view_id);
-    }
-
-    /// Shows and focuses the file tree, or closes it if it's open.
-    pub fn toggle_file_tree(&mut self, editor: &mut Editor, screen: Rect) {
-        if self.file_tree.is_visible() {
-            self.file_tree.close();
-        } else {
-            self.focus_file_tree(editor, screen);
-        }
-    }
-
-    /// Moves the focus to the file tree, and shows it first if it's closed.
-    pub fn focus_file_tree(&mut self, editor: &mut Editor, screen: Rect) {
-        if !FileTree::fits(screen, &editor.config().file_tree) {
-            editor.set_error("Not enough room for the file tree");
-            return;
-        }
-        if self.file_tree.is_visible() {
-            // pick up files that were added or removed in the meantime
-            if let Err(err) = self.file_tree.refresh(editor) {
-                editor.set_error(format!("Unable to refresh the file tree: {err}"));
-            }
-        } else {
-            let root = helix_loader::find_workspace().0;
-            if let Err(err) = self.file_tree.open(root, editor) {
-                editor.set_error(format!("Unable to open the file tree: {err}"));
-                return;
-            }
-            if let Some(path) = doc!(editor).path() {
-                self.file_tree.reveal(path);
-            }
-        }
-        self.enter_file_tree(editor);
-    }
-
-    /// Moves the focus to the file tree if it's open and lies in the given direction.
-    pub fn focus_file_tree_in_direction(
-        &mut self,
-        editor: &mut Editor,
-        screen: Rect,
-        direction: tree::Direction,
-    ) {
-        let is_towards_tree = matches!(
-            (direction, editor.config().file_tree.position),
-            (tree::Direction::Left, FileTreePosition::Left)
-                | (tree::Direction::Right, FileTreePosition::Right)
-        );
-        if is_towards_tree {
-            self.focus_open_file_tree(editor, screen);
-        }
-    }
-
-    /// Moves the focus to the file tree if it's open.
-    pub fn focus_open_file_tree(&mut self, editor: &mut Editor, screen: Rect) {
-        if self.file_tree.is_visible() && FileTree::fits(screen, &editor.config().file_tree) {
-            self.focus_file_tree(editor, screen);
-        }
-    }
-
-    fn enter_file_tree(&mut self, editor: &mut Editor) {
-        // Leave the document like when another view gets focus.
-        self.clear_completion(editor);
-        editor.enter_normal_mode();
-        let (view, doc) = current!(editor);
-        doc.append_changes_to_history(view);
-        self.file_tree.focus(editor);
-    }
-
-    fn handle_file_tree_outcome(&mut self, editor: &mut Editor, outcome: Outcome) {
-        match outcome {
-            Outcome::Handled | Outcome::Unhandled => (),
-            Outcome::Unfocus => self.file_tree.unfocus(),
-            Outcome::Open(path, action) => match editor.open(&path, action) {
-                Ok(_) => self.file_tree.unfocus(),
-                Err(err) => {
-                    use std::error::Error;
-                    let err = match err.source() {
-                        Some(source) => source.to_string(),
-                        None => format!("unable to open \"{}\"", path.display()),
-                    };
-                    editor.set_error(err);
-                }
-            },
-        }
-    }
-
-    /// Handles a key while the file tree has focus. Keys that the tree doesn't bind go through the
-    /// normal mode keymap, so that window keys and pickers work like in the editor.
-    fn handle_file_tree_key(&mut self, cx: &mut commands::Context, event: &Event, key: KeyEvent) {
-        if self.file_tree.is_searching() {
-            let mut cx = Context {
-                editor: cx.editor,
-                jobs: cx.jobs,
-                scroll: None,
-            };
-            self.file_tree.handle_search_event(event, &mut cx);
-            return;
-        }
-
-        if self.keymaps.pending().is_empty() && self.keymaps.sticky().is_none() {
-            if !self.file_tree.has_pending() {
-                let count = cx.editor.count.map(NonZeroUsize::get);
-                if let (key!(digit @ '0'..='9'), true) = (key, count.is_some() || key != key!('0'))
-                {
-                    let digit = digit.to_digit(10).unwrap() as usize;
-                    let count = count.unwrap_or(0) * 10 + digit;
-                    if count <= 100_000_000 {
-                        cx.editor.count = NonZeroUsize::new(count);
-                    }
-                    return;
-                }
-            }
-
-            let outcome = self.file_tree.handle_key(key, cx.editor);
-            if !matches!(outcome, Outcome::Unhandled) {
-                if !self.file_tree.has_pending() {
-                    cx.editor.count = None;
-                }
-                self.handle_file_tree_outcome(cx.editor, outcome);
-                return;
-            }
-        }
-
-        cx.count = cx.editor.count;
-        let key_result = self.keymaps.get(Mode::Normal, key);
-        cx.editor.autoinfo = self.keymaps.sticky().map(|node| node.infobox());
-        match key_result {
-            KeymapResult::Pending(node) => cx.editor.autoinfo = Some(node.infobox()),
-            KeymapResult::Matched(command) => self.execute_file_tree_command(cx, &command),
-            KeymapResult::MatchedSequence(commands) => {
-                for command in &commands {
-                    self.execute_file_tree_command(cx, command);
-                }
-            }
-            KeymapResult::NotFound | KeymapResult::Cancelled(_) => (),
-        }
-        if self.keymaps.pending().is_empty() {
-            cx.editor.count = None;
-        }
-    }
-
-    /// Runs a command of the normal mode keymap for the file tree. Most commands act on the
-    /// document, which isn't what the user is looking at, so only some of them are let through.
-    fn execute_file_tree_command(
-        &mut self,
-        cx: &mut commands::Context,
-        command: &commands::MappableCommand,
-    ) {
-        use commands::MappableCommand;
-
-        let is_static = matches!(command, MappableCommand::Static { .. });
-        match command.name() {
-            "no_op" | "normal_mode" | "jump_view_up" | "jump_view_down" if is_static => (),
-            name @ ("jump_view_left" | "jump_view_right") if is_static => {
-                let position = cx.editor.config().file_tree.position;
-                if (name == "jump_view_right") == (position == FileTreePosition::Left) {
-                    self.file_tree.unfocus();
-                }
-            }
-            "rotate_view" | "rotate_view_reverse" if is_static => self.file_tree.unfocus(),
-            "wclose" if is_static => self.file_tree.close(),
-            "hsplit" | "goto_file_hsplit" if is_static => {
-                let outcome = self.file_tree.open_split(Action::HorizontalSplit);
-                self.handle_file_tree_outcome(cx.editor, outcome);
-            }
-            "vsplit" | "goto_file_vsplit" if is_static => {
-                let outcome = self.file_tree.open_split(Action::VerticalSplit);
-                self.handle_file_tree_outcome(cx.editor, outcome);
-            }
-            name if !is_static || FILE_TREE_COMMANDS.contains(&name) => {
-                command.execute(cx);
-                helix_event::dispatch(PostCommand { command, cx });
-            }
-            name => cx
-                .editor
-                .set_error(format!("{name} isn't available in the file tree")),
-        }
-    }
-
-    /// Handles a mouse event that belongs to the file tree. Returns `None` if it's the editor's.
-    fn handle_file_tree_mouse_event(
-        &mut self,
-        event: &MouseEvent,
-        cxt: &mut commands::Context,
-    ) -> Option<EventResult> {
-        // like the other prompts, the search is modal
-        if self.file_tree.is_searching() {
-            return Some(EventResult::Consumed(None));
-        }
-
-        if self.file_tree.is_mouse_down() {
-            match event.kind {
-                // The button was pressed in the tree, so this must not select text.
-                MouseEventKind::Drag(MouseButton::Left) => {
-                    return Some(EventResult::Consumed(None))
-                }
-                MouseEventKind::Up(MouseButton::Left) => {
-                    self.file_tree.release_mouse();
-                    return Some(EventResult::Consumed(None));
-                }
-                _ => (),
-            }
-        }
-
-        if !self.file_tree.contains(event.column, event.row) {
-            if matches!(event.kind, MouseEventKind::Down(_)) {
-                self.file_tree.release_mouse();
-                self.file_tree.unfocus();
-            }
-            return None;
-        }
-
-        match event.kind {
-            MouseEventKind::Down(MouseButton::Left) => {
-                self.handle_non_key_input(cxt);
-                self.enter_file_tree(cxt.editor);
-                let outcome = self.file_tree.click(event.column, event.row, cxt.editor);
-                self.handle_file_tree_outcome(cxt.editor, outcome);
-            }
-            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
-                let lines = cxt.editor.config().scroll_lines.unsigned_abs();
-                let down = event.kind == MouseEventKind::ScrollDown;
-                self.file_tree.scroll(lines, down);
-            }
-            // A selection that was started in the editor can end here.
-            MouseEventKind::Up(MouseButton::Left) => return None,
-            _ => (),
-        }
-        Some(EventResult::Consumed(None))
     }
 
     pub fn handle_idle_timeout(&mut self, cx: &mut commands::Context) -> EventResult {
@@ -1451,7 +1244,6 @@ impl EditorView {
             code: KeyCode::Null,
             modifiers: KeyModifiers::empty(),
         };
-        self.file_tree.cancel_pending();
         // dismiss any pending keys
         if let Some((on_next_key, _)) = self.on_next_key.take() {
             on_next_key(cxt, null_key_event);
@@ -1465,9 +1257,6 @@ impl EditorView {
         event: &MouseEvent,
         cxt: &mut commands::Context,
     ) -> EventResult {
-        if let Some(result) = self.handle_file_tree_mouse_event(event, cxt) {
-            return result;
-        }
         if event.kind != MouseEventKind::Moved {
             self.handle_non_key_input(cxt)
         }
@@ -1533,6 +1322,9 @@ impl EditorView {
                     }
 
                     editor.ensure_cursor_in_view(view_id);
+                    if modifiers.is_empty() {
+                        self.file_tree.click(editor);
+                    }
 
                     return EventResult::Consumed(None);
                 }
@@ -1718,7 +1510,7 @@ impl Component for EditorView {
         event: &Event,
         context: &mut crate::compositor::Context,
     ) -> EventResult {
-        self.file_tree.sync_focus(context.editor);
+        self.file_tree.sync(context.editor);
 
         let mut cx = commands::Context {
             editor: context.editor,
@@ -1730,16 +1522,6 @@ impl Component for EditorView {
         };
 
         match event {
-            Event::Paste(_) if self.file_tree.is_focused() => {
-                // Only the search prompt takes text. Don't paste into a document that isn't focused.
-                let mut cx = Context {
-                    editor: cx.editor,
-                    jobs: cx.jobs,
-                    scroll: None,
-                };
-                self.file_tree.handle_search_event(event, &mut cx);
-                EventResult::Consumed(None)
-            }
             Event::Paste(contents) => {
                 self.handle_non_key_input(&mut cx);
                 cx.count = cx.editor.count;
@@ -1773,9 +1555,7 @@ impl Component for EditorView {
 
                 let mode = cx.editor.mode();
 
-                if self.file_tree.is_focused() {
-                    self.handle_file_tree_key(&mut cx, event, key);
-                } else if !self.on_next_key(OnKeyCallbackKind::PseudoPending, &mut cx, key) {
+                if !self.on_next_key(OnKeyCallbackKind::PseudoPending, &mut cx, key) {
                     match mode {
                         Mode::Insert => {
                             // let completion swallow the event if necessary
@@ -1857,6 +1637,7 @@ impl Component for EditorView {
                 if mode != Mode::Insert {
                     doc.append_changes_to_history(view);
                 }
+                self.file_tree.sync(cx.editor);
                 let callback = if callbacks.is_empty() {
                     None
                 } else {
@@ -1904,7 +1685,10 @@ impl Component for EditorView {
         use helix_view::editor::BufferLine;
         let use_bufferline = match config.bufferline {
             BufferLine::Always => true,
-            BufferLine::Multiple if cx.editor.documents.len() > 1 => true,
+            BufferLine::Multiple => {
+                let documents = cx.editor.documents();
+                documents.filter(|doc| !doc.is_file_tree()).count() > 1
+            }
             _ => false,
         };
 
@@ -1914,24 +1698,22 @@ impl Component for EditorView {
             editor_area = editor_area.clip_top(1);
         }
 
-        self.file_tree.sync_focus(cx.editor);
-        let editor_area = self.file_tree.layout(editor_area, cx.editor);
-        let tree_focused = self.file_tree.is_focused();
-
         // if the terminal size suddenly changed, we need to trigger a resize
         cx.editor.resize(editor_area);
+        self.file_tree.sync(cx.editor);
 
         if use_bufferline {
             Self::render_bufferline(cx.editor, area.with_height(1), surface);
         }
 
         for (view, is_focused) in cx.editor.tree.views() {
+            // there is no room for the file tree
+            if view.area.width == 0 && cx.editor.tree.is_docked(view.id) {
+                continue;
+            }
             let doc = cx.editor.document(view.doc).unwrap();
-            let is_focused = is_focused && !tree_focused;
-            self.render_view(cx.editor, doc, view, editor_area, surface, is_focused);
+            self.render_view(cx.editor, doc, view, area, surface, is_focused);
         }
-
-        self.file_tree.render(surface, cx.editor);
 
         if config.auto_info {
             if let Some(mut info) = cx.editor.autoinfo.take() {
@@ -2019,14 +1801,9 @@ impl Component for EditorView {
         if let Some(completion) = self.completion.as_mut() {
             completion.render(area, surface, cx);
         }
-
-        self.file_tree.render_search(area, surface, cx);
     }
 
-    fn cursor(&self, area: Rect, editor: &Editor) -> (Option<Position>, CursorKind) {
-        if self.file_tree.is_focused() {
-            return self.file_tree.cursor(area, editor);
-        }
+    fn cursor(&self, _area: Rect, editor: &Editor) -> (Option<Position>, CursorKind) {
         match editor.cursor() {
             // all block cursors are drawn manually
             (pos, CursorKind::Block) => {

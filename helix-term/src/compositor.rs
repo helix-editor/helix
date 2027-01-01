@@ -177,6 +177,9 @@ impl Compositor {
         for callback in callbacks {
             callback(self, cx)
         }
+        for callback in std::mem::take(&mut cx.jobs.after_event) {
+            callback(cx.editor, self)
+        }
 
         consumed
     }

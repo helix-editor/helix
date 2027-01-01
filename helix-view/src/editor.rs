@@ -1405,6 +1405,24 @@ impl Action {
     }
 }
 
+/// A change to a file that language servers are told about.
+#[derive(Debug, Clone, Copy)]
+pub enum FileOperation<'a> {
+    Create {
+        path: &'a Path,
+        is_dir: bool,
+    },
+    Rename {
+        old: &'a Path,
+        new: &'a Path,
+        is_dir: bool,
+    },
+    Delete {
+        path: &'a Path,
+        is_dir: bool,
+    },
+}
+
 /// Error thrown on failed document closed
 pub enum CloseError {
     /// Document doesn't exist
@@ -1636,13 +1654,9 @@ impl Editor {
 
     /// moves/renames a path, invoking any event handlers (currently only lsp)
     /// and calling `set_doc_path` if the file is open in the editor
-    pub fn move_path(&mut self, old_path: &Path, new_path: &Path) -> io::Result<()> {
-        let new_path = canonicalize(new_path);
-        // sanity check
-        if old_path == new_path {
-            return Ok(());
-        }
-        let is_dir = old_path.is_dir();
+    /// Asks the language servers for the edits that should be made before a file operation, and
+    /// applies them.
+    pub fn will_change_file(&mut self, operation: &FileOperation) {
         let language_servers: Vec<_> = self
             .language_servers
             .iter_clients()
@@ -1650,22 +1664,72 @@ impl Editor {
             .cloned()
             .collect();
         for language_server in language_servers {
-            let Some(request) = language_server.will_rename(old_path, &new_path, is_dir) else {
-                continue;
-            };
             // This blocks the main tokio task, so run it outside the cooperative budget. Once the
             // budget is spent, the reply and the timeout would both stay pending forever.
-            let edit = match helix_lsp::block_on(tokio::task::unconstrained(request)) {
-                Ok(edit) => edit.unwrap_or_default(),
-                Err(err) => {
-                    log::error!("invalid willRename response: {err:?}");
+            let response = match *operation {
+                FileOperation::Create { path, is_dir } => language_server
+                    .will_create(path, is_dir)
+                    .map(|request| helix_lsp::block_on(tokio::task::unconstrained(request))),
+                FileOperation::Rename { old, new, is_dir } => language_server
+                    .will_rename(old, new, is_dir)
+                    .map(|request| helix_lsp::block_on(tokio::task::unconstrained(request))),
+                FileOperation::Delete { path, is_dir } => language_server
+                    .will_delete(path, is_dir)
+                    .map(|request| helix_lsp::block_on(tokio::task::unconstrained(request))),
+            };
+            let edit = match response {
+                Some(Ok(edit)) => edit.unwrap_or_default(),
+                Some(Err(err)) => {
+                    log::error!("invalid response to {operation:?}: {err:?}");
                     continue;
                 }
+                None => continue,
             };
             if let Err(err) = self.apply_workspace_edit(language_server.offset_encoding(), &edit) {
                 log::error!("failed to apply workspace edit: {err:?}")
             }
         }
+    }
+
+    /// Tells the language servers about a file operation that was done.
+    pub fn did_change_file(&mut self, operation: &FileOperation) {
+        for ls in self.language_servers.iter_clients() {
+            // A new language server might have been started in `set_doc_path` and won't
+            // be initialized yet. Skip the notification for this server.
+            if !ls.is_initialized() {
+                continue;
+            }
+            match *operation {
+                FileOperation::Create { path, is_dir } => ls.did_create(path, is_dir),
+                FileOperation::Rename { old, new, is_dir } => ls.did_rename(old, new, is_dir),
+                FileOperation::Delete { path, is_dir } => ls.did_delete(path, is_dir),
+            };
+        }
+        let handler = &self.language_servers.file_event_handler;
+        match *operation {
+            FileOperation::Create { path, .. } | FileOperation::Delete { path, .. } => {
+                handler.file_changed(path.to_owned());
+            }
+            FileOperation::Rename { old, new, .. } => {
+                handler.file_changed(old.to_owned());
+                handler.file_changed(new.to_owned());
+            }
+        }
+    }
+
+    /// moves/renames a path, invoking any event handlers (currently only lsp)
+    /// and calling `set_doc_path` if the file is open in the editor
+    pub fn move_path(&mut self, old_path: &Path, new_path: &Path) -> io::Result<()> {
+        let new_path = canonicalize(new_path);
+        // sanity check
+        if old_path == new_path {
+            return Ok(());
+        }
+        self.will_change_file(&FileOperation::Rename {
+            old: old_path,
+            new: &new_path,
+            is_dir: old_path.is_dir(),
+        });
 
         if old_path.exists() {
             fs::rename(old_path, &new_path)?;
@@ -1674,47 +1738,21 @@ impl Editor {
         if let Some(doc) = self.document_by_path(old_path) {
             self.set_doc_path(doc.id(), &new_path);
         }
-        let is_dir = new_path.is_dir();
-        for ls in self.language_servers.iter_clients() {
-            // A new language server might have been started in `set_doc_path` and won't
-            // be initialized yet. Skip the `did_rename` notification for this server.
-            if !ls.is_initialized() {
-                continue;
-            }
-            ls.did_rename(old_path, &new_path, is_dir);
-        }
-        self.language_servers
-            .file_event_handler
-            .file_changed(old_path.to_owned());
-        self.language_servers
-            .file_event_handler
-            .file_changed(new_path);
+        self.did_change_file(&FileOperation::Rename {
+            old: old_path,
+            new: &new_path,
+            is_dir: new_path.is_dir(),
+        });
         Ok(())
     }
 
     pub fn create_path(&mut self, path: &Path, is_dir: bool) -> io::Result<()> {
         let path = canonicalize(path);
-        let language_servers: Vec<_> = self
-            .language_servers
-            .iter_clients()
-            .filter(|client| client.is_initialized())
-            .cloned()
-            .collect();
-        for language_server in language_servers {
-            let Some(request) = language_server.will_create(&path, is_dir) else {
-                continue;
-            };
-            let edit = match helix_lsp::block_on(tokio::task::unconstrained(request)) {
-                Ok(edit) => edit.unwrap_or_default(),
-                Err(err) => {
-                    log::error!("invalid willCreate response: {err:?}");
-                    continue;
-                }
-            };
-            if let Err(err) = self.apply_workspace_edit(language_server.offset_encoding(), &edit) {
-                log::error!("failed to apply workspace edit: {err:?}")
-            }
-        }
+        let operation = FileOperation::Create {
+            path: &path,
+            is_dir,
+        };
+        self.will_change_file(&operation);
 
         if let Some(dir) = path.parent() {
             if !dir.is_dir() {
@@ -1727,40 +1765,18 @@ impl Editor {
             fs::write(&path, [])?;
         }
 
-        for ls in self.language_servers.iter_clients() {
-            if !ls.is_initialized() {
-                continue;
-            }
-            ls.did_create(&path, is_dir);
-        }
-        self.language_servers.file_event_handler.file_changed(path);
+        self.did_change_file(&operation);
         Ok(())
     }
 
     pub fn delete_path(&mut self, path: &Path, recursive: bool) -> io::Result<()> {
         let path = canonicalize(path);
         let is_dir = path.is_dir();
-        let language_servers: Vec<_> = self
-            .language_servers
-            .iter_clients()
-            .filter(|client| client.is_initialized())
-            .cloned()
-            .collect();
-        for language_server in language_servers {
-            let Some(request) = language_server.will_delete(&path, is_dir) else {
-                continue;
-            };
-            let edit = match helix_lsp::block_on(tokio::task::unconstrained(request)) {
-                Ok(edit) => edit.unwrap_or_default(),
-                Err(err) => {
-                    log::error!("invalid willDelete response: {err:?}");
-                    continue;
-                }
-            };
-            if let Err(err) = self.apply_workspace_edit(language_server.offset_encoding(), &edit) {
-                log::error!("failed to apply workspace edit: {err:?}")
-            }
-        }
+        let operation = FileOperation::Delete {
+            path: &path,
+            is_dir,
+        };
+        self.will_change_file(&operation);
 
         if is_dir {
             if recursive {
@@ -1772,13 +1788,7 @@ impl Editor {
             fs::remove_file(&path)?;
         }
 
-        for ls in self.language_servers.iter_clients() {
-            if !ls.is_initialized() {
-                continue;
-            }
-            ls.did_delete(&path, is_dir);
-        }
-        self.language_servers.file_event_handler.file_changed(path);
+        self.did_change_file(&operation);
         Ok(())
     }
 
@@ -1920,9 +1930,14 @@ impl Editor {
             }
         }
 
+        let docked = self.tree.docked();
         for (view, _) in self.tree.views_mut() {
             let doc = doc_mut!(self, &view.doc);
-            view.gutters = config.gutters.clone();
+            view.gutters = if docked == Some(view.id) {
+                vec![GutterType::Spacer].into()
+            } else {
+                config.gutters.clone()
+            };
             view.ensure_cursor_in_view(doc, config.scrolloff)
         }
     }
@@ -1946,6 +1961,19 @@ impl Editor {
         if !self.documents.contains_key(&id) {
             log::error!("cannot switch to document that does not exist (anymore)");
             return;
+        }
+
+        // The file tree stays in its pane, and documents open in the splits.
+        if self.documents[&id].is_file_tree() {
+            if let Some(view_id) = self.tree.docked() {
+                self.focus(view_id);
+            }
+            return;
+        }
+        if !matches!(action, Action::Load) && self.tree.is_docked(self.tree.focus) {
+            if let Some(view_id) = self.tree.focused_split() {
+                self.focus(view_id);
+            }
         }
 
         if !matches!(action, Action::Load) {
@@ -2008,7 +2036,7 @@ impl Editor {
                 return;
             }
             Action::Load => {
-                let view_id = view!(self).id;
+                let view_id = self.tree.focused_split().unwrap_or_else(|| view!(self).id);
                 let doc = doc_mut!(self, &id);
                 doc.ensure_view_init(view_id);
                 doc.mark_as_focused();
@@ -2099,6 +2127,42 @@ impl Editor {
         Ok(doc_id)
     }
 
+    /// Shows `text` as the listing of the directory `name` in a pane beside the splits. This
+    /// replaces a listing that is already shown, with its history.
+    pub fn set_file_tree(&mut self, name: String, text: &str) -> (ViewId, DocumentId) {
+        let mut doc = Document::from(
+            text.into(),
+            None,
+            self.config.clone(),
+            self.syn_loader.clone(),
+        );
+        doc.file_tree = Some(name);
+        doc.line_ending = helix_core::LineEnding::LF;
+        doc.indent_style = helix_core::indent::IndentStyle::Spaces(2);
+        let doc_id = self.new_document(doc);
+
+        let mut view = View::new(doc_id, vec![GutterType::Spacer].into());
+        let view_id = if let Some(view_id) = self.tree.docked() {
+            let docked = self.tree.get_mut(view_id);
+            view.id = view_id;
+            view.area = docked.area;
+            let old = std::mem::replace(docked, view);
+            self.remove_file_tree_document(old.doc);
+            view_id
+        } else {
+            let config = self.config().file_tree.clone();
+            self.tree.dock(view, config.position, config.width)
+        };
+        doc_mut!(self, &doc_id).ensure_view_init(view_id);
+        self._refresh();
+        (view_id, doc_id)
+    }
+
+    fn remove_file_tree_document(&mut self, doc_id: DocumentId) {
+        self.saves.remove(&doc_id);
+        self.documents.remove(&doc_id);
+    }
+
     pub fn document_id_by_path(&self, path: &Path) -> Option<DocumentId> {
         self.document_by_path(path).map(|doc| doc.id)
     }
@@ -2155,7 +2219,11 @@ impl Editor {
         for doc in self.documents_mut() {
             doc.remove_view(id);
         }
+        let listing = self.tree.is_docked(id).then(|| self.tree.get(id).doc);
         self.tree.remove(id);
+        if let Some(doc_id) = listing {
+            self.remove_file_tree_document(doc_id);
+        }
         self._refresh();
     }
 
@@ -2212,12 +2280,12 @@ impl Editor {
         // If the document we removed was visible in all views, we will have no more views. We don't
         // want to close the editor just for a simple buffer close, so we need to create a new view
         // containing either an existing document, or a brand new document.
-        if self.tree.views().next().is_none() {
+        if self.tree.traverse().next().is_none() {
             let doc_id = self
                 .documents
                 .iter()
+                .find(|(_, doc)| !doc.is_file_tree())
                 .map(|(&doc_id, _)| doc_id)
-                .next()
                 .unwrap_or_else(|| {
                     self.new_document(Document::default(
                         self.config.clone(),
@@ -2276,9 +2344,17 @@ impl Editor {
     }
 
     pub fn resize(&mut self, area: Rect) {
-        if self.tree.resize(area) {
+        let config = self.config();
+        let (position, width) = (config.file_tree.position, config.file_tree.width);
+        if self.tree.resize(area) | self.tree.set_dock_layout(position, width) {
             self._refresh();
         };
+        // don't type into a pane that there is no room for
+        if self.tree.is_docked(self.tree.focus) && !self.tree.is_dock_visible() {
+            if let Some(view_id) = self.tree.focused_split() {
+                self.focus(view_id);
+            }
+        }
     }
 
     pub fn focus(&mut self, view_id: ViewId) {
@@ -2292,6 +2368,9 @@ impl Editor {
         doc.append_changes_to_history(view);
         self.ensure_cursor_in_view(view_id);
 
+        if self.tree.is_docked(view_id) {
+            self.tree.set_previous_split(self.tree.focus);
+        }
         let prev_id = std::mem::replace(&mut self.tree.focus, view_id);
         doc_mut!(self).mark_as_focused();
 
@@ -2311,8 +2390,20 @@ impl Editor {
     }
 
     pub fn focus_direction(&mut self, direction: tree::Direction) {
+        use tree::Direction::{Left, Right};
         let current_view = self.tree.focus;
-        if let Some(id) = self.tree.find_split_in_direction(current_view, direction) {
+        let next = if self.tree.is_docked(current_view) {
+            // back to the split that had focus before
+            let is_away = self.tree.dock_in_direction(direction).is_some();
+            self.tree
+                .focused_split()
+                .filter(|_| matches!(direction, Left | Right) && !is_away)
+        } else {
+            self.tree
+                .find_split_in_direction(current_view, direction)
+                .or_else(|| self.tree.dock_in_direction(direction))
+        };
+        if let Some(id) = next {
             self.focus(id)
         }
     }

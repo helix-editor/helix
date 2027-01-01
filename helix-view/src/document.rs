@@ -192,6 +192,8 @@ pub struct Document {
     // it back as it separated from the edits. We could split out the parts manually but that will
     // be more troublesome.
     pub history: Cell<History>,
+    /// The name of the directory if this is the listing of the file tree.
+    pub file_tree: Option<String>,
     pub config: Arc<dyn DynAccess<Config>>,
 
     savepoints: Vec<Weak<SavePoint>>,
@@ -786,6 +788,7 @@ impl Document {
             savepoints: Vec::new(),
             last_saved_time: SystemTime::now(),
             last_saved_revision: 0,
+            file_tree: None,
             modified_since_accessed: false,
             language_servers: HashMap::new(),
             diff_handle: None,
@@ -2223,8 +2226,16 @@ impl Document {
     }
 
     pub fn display_name(&self) -> Cow<'_, str> {
+        if let Some(name) = &self.file_tree {
+            return name.into();
+        }
         self.relative_path()
             .map_or_else(|| SCRATCH_BUFFER_NAME.into(), |path| path.to_string_lossy())
+    }
+
+    /// Whether this is the listing of the file tree, which isn't a buffer to the user.
+    pub fn is_file_tree(&self) -> bool {
+        self.file_tree.is_some()
     }
 
     // transact(Fn) ?
@@ -2472,7 +2483,9 @@ impl Document {
         let enable_soft_wrap = language_soft_wrap
             .and_then(|soft_wrap| soft_wrap.enable)
             .or(editor_soft_wrap.enable)
-            .unwrap_or(false);
+            .unwrap_or(false)
+            // each line of the file tree is an entry
+            && !self.is_file_tree();
         let max_wrap = language_soft_wrap
             .and_then(|soft_wrap| soft_wrap.max_wrap)
             .or(config.soft_wrap.max_wrap)

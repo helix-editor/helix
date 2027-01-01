@@ -10,6 +10,7 @@ use futures_util::stream::{FuturesUnordered, StreamExt};
 use tokio::sync::mpsc::{channel, Receiver, Sender};
 
 pub type EditorCompositorCallback = Box<dyn FnOnce(&mut Editor, &mut Compositor) + Send>;
+pub type AfterEventCallback = Box<dyn FnOnce(&mut Editor, &mut Compositor)>;
 pub type EditorCallback = Box<dyn FnOnce(&mut Editor) + Send>;
 pub type EditorCallbackFollowup = Box<dyn FnOnce(&mut Editor) -> Option<Job> + Send>;
 
@@ -52,6 +53,8 @@ pub struct Jobs {
     pub wait_futures: FuturesUnordered<JobFuture>,
     pub callbacks: Receiver<Callback>,
     pub status_messages: Receiver<StatusMessage>,
+    /// Callbacks that run as soon as the current event was handled, before the next key.
+    pub after_event: Vec<AfterEventCallback>,
 }
 
 impl Job {
@@ -87,6 +90,7 @@ impl Jobs {
             wait_futures: FuturesUnordered::new(),
             callbacks: rx,
             status_messages,
+            after_event: Vec::new(),
         }
     }
 

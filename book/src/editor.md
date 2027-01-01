@@ -254,7 +254,7 @@ Note that the ignore files consulted by the file explorer when `ignore` is set t
 
 ### `[editor.file-tree]` Section
 
-Options for the [file tree pane](./file-tree.md). Which files it lists, and whether single child directories are flattened, is set in the [`[editor.file-explorer]`](#editorfile-explorer-section) section.
+Options for the [file tree pane](./file-tree.md). Which files it lists is set in the [`[editor.file-explorer]`](#editorfile-explorer-section) section. `flatten-dirs` has no effect there.
 
 | Key | Description | Default |
 |--|--|---------|

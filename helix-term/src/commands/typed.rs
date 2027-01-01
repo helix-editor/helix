@@ -1,3 +1,4 @@
+use crate::ui::file_tree::Request;
 use std::fmt::Write;
 use std::io::BufReader;
 use std::ops::{self, Deref};
@@ -68,8 +69,26 @@ impl CommandCompleter {
     }
 }
 
+/// Lets the file tree handle a command that saves or closes the current buffer. Returns `false` if
+/// it doesn't have the focus.
+fn file_tree_request(cx: &mut compositor::Context, request: Request) -> bool {
+    if !doc!(cx.editor).is_file_tree() {
+        return false;
+    }
+    // Keys that follow right away are meant for the popup.
+    cx.jobs
+        .after_event
+        .push(Box::new(move |editor, compositor| {
+            ui::file_tree::request(compositor, editor, request)
+        }));
+    true
+}
+
 fn exit(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> anyhow::Result<()> {
     if event != PromptEvent::Validate {
+        return Ok(());
+    }
+    if file_tree_request(cx, Request::Write { close: true }) {
         return Ok(());
     }
 
@@ -90,6 +109,9 @@ fn exit(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> anyhow:
 
 fn force_exit(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> anyhow::Result<()> {
     if event != PromptEvent::Validate {
+        return Ok(());
+    }
+    if file_tree_request(cx, Request::Write { close: true }) {
         return Ok(());
     }
 
@@ -114,9 +136,12 @@ fn quit(cx: &mut compositor::Context, _args: Args, event: PromptEvent) -> anyhow
     if event != PromptEvent::Validate {
         return Ok(());
     }
+    if file_tree_request(cx, Request::Close) {
+        return Ok(());
+    }
 
     // last view and we have unsaved changes
-    if cx.editor.tree.views().count() == 1 {
+    if cx.editor.tree.traverse().count() == 1 {
         buffers_remaining_impl(cx.editor)?
     }
 
@@ -128,6 +153,9 @@ fn quit(cx: &mut compositor::Context, _args: Args, event: PromptEvent) -> anyhow
 
 fn force_quit(cx: &mut compositor::Context, _args: Args, event: PromptEvent) -> anyhow::Result<()> {
     if event != PromptEvent::Validate {
+        return Ok(());
+    }
+    if file_tree_request(cx, Request::Discard) {
         return Ok(());
     }
 
@@ -255,6 +283,9 @@ fn buffer_close(
     if event != PromptEvent::Validate {
         return Ok(());
     }
+    if args.is_empty() && file_tree_request(cx, Request::Close) {
+        return Ok(());
+    }
 
     let document_ids = buffer_gather_paths_impl(cx.editor, args);
     buffer_close_by_ids_impl(cx, &document_ids, false)
@@ -266,6 +297,9 @@ fn force_buffer_close(
     event: PromptEvent,
 ) -> anyhow::Result<()> {
     if event != PromptEvent::Validate {
+        return Ok(());
+    }
+    if args.is_empty() && file_tree_request(cx, Request::Discard) {
         return Ok(());
     }
 
@@ -282,15 +316,20 @@ fn buffer_gather_others_impl(editor: &mut Editor, skip_visible: bool) -> Vec<Doc
             .collect::<HashSet<_>>();
         editor
             .documents()
+            .filter(|doc| !doc.is_file_tree())
             .map(|doc| doc.id())
             .filter(|doc_id| !visible_document_ids.contains(doc_id))
             .collect()
     } else {
-        let current_document = &doc!(editor).id();
+        let current_document = editor
+            .tree
+            .focused_split()
+            .map(|view| editor.tree.get(view).doc);
         editor
             .documents()
+            .filter(|doc| !doc.is_file_tree())
             .map(|doc| doc.id())
-            .filter(|doc_id| doc_id != current_document)
+            .filter(|&doc_id| Some(doc_id) != current_document)
             .collect()
     }
 }
@@ -322,7 +361,11 @@ fn force_buffer_close_others(
 }
 
 fn buffer_gather_all_impl(editor: &mut Editor) -> Vec<DocumentId> {
-    editor.documents().map(|doc| doc.id()).collect()
+    editor
+        .documents()
+        .filter(|doc| !doc.is_file_tree())
+        .map(|doc| doc.id())
+        .collect()
 }
 
 fn buffer_close_all(
@@ -528,6 +571,12 @@ fn write(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> anyhow
     if event != PromptEvent::Validate {
         return Ok(());
     }
+    if doc!(cx.editor).is_file_tree() && !args.is_empty() {
+        bail!("The file tree can't be written to a file");
+    }
+    if file_tree_request(cx, Request::Write { close: false }) {
+        return Ok(());
+    }
 
     write_impl(
         cx,
@@ -542,6 +591,12 @@ fn write(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> anyhow
 
 fn force_write(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> anyhow::Result<()> {
     if event != PromptEvent::Validate {
+        return Ok(());
+    }
+    if doc!(cx.editor).is_file_tree() && !args.is_empty() {
+        bail!("The file tree can't be written to a file");
+    }
+    if file_tree_request(cx, Request::Write { close: false }) {
         return Ok(());
     }
 
@@ -564,6 +619,9 @@ fn write_buffer_close(
     if event != PromptEvent::Validate {
         return Ok(());
     }
+    if file_tree_request(cx, Request::Write { close: true }) {
+        return Ok(());
+    }
 
     write_impl(
         cx,
@@ -584,6 +642,9 @@ fn force_write_buffer_close(
     event: PromptEvent,
 ) -> anyhow::Result<()> {
     if event != PromptEvent::Validate {
+        return Ok(());
+    }
+    if file_tree_request(cx, Request::Write { close: true }) {
         return Ok(());
     }
 
@@ -774,6 +835,9 @@ fn write_quit(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> a
     if event != PromptEvent::Validate {
         return Ok(());
     }
+    if file_tree_request(cx, Request::Write { close: true }) {
+        return Ok(());
+    }
 
     write_impl(
         cx,
@@ -794,6 +858,9 @@ fn force_write_quit(
     event: PromptEvent,
 ) -> anyhow::Result<()> {
     if event != PromptEvent::Validate {
+        return Ok(());
+    }
+    if file_tree_request(cx, Request::Write { close: true }) {
         return Ok(());
     }
 
@@ -867,6 +934,13 @@ pub fn write_all_impl(
         .filter_map(|id| {
             let doc = doc!(cx.editor, &id);
             if !doc.is_modified() {
+                return None;
+            }
+            if doc.is_file_tree() {
+                // these changes have to be confirmed
+                if options.write_scratch {
+                    errors.push("the file tree has changes, apply them with :w in its pane");
+                }
                 return None;
             }
             if doc.path().is_none() {
@@ -1019,6 +1093,10 @@ fn force_write_all_quit(
 ) -> anyhow::Result<()> {
     if event != PromptEvent::Validate {
         return Ok(());
+    }
+    let has_changes = |doc: &Document| doc.is_file_tree() && doc.is_modified();
+    if cx.editor.documents().any(has_changes) {
+        bail!("The file tree has changes, apply them with :w in its pane");
     }
     let _ = write_all_impl(
         cx,
@@ -1581,6 +1659,9 @@ fn reload(cx: &mut compositor::Context, _args: Args, event: PromptEvent) -> anyh
     if event != PromptEvent::Validate {
         return Ok(());
     }
+    if file_tree_request(cx, Request::Reload) {
+        return Ok(());
+    }
 
     let scrolloff = cx.editor.config().scrolloff;
     let trust_full = doc_trust_full(cx.editor);
@@ -1609,6 +1690,7 @@ fn reload_all(cx: &mut compositor::Context, _args: Args, event: PromptEvent) -> 
     let docs_view_ids: Vec<(DocumentId, Vec<ViewId>)> = cx
         .editor
         .documents_mut()
+        .filter(|doc| !doc.is_file_tree())
         .map(|doc| {
             let mut view_ids: Vec<_> = doc.selections().keys().cloned().collect();
 
@@ -1662,6 +1744,9 @@ fn reload_all(cx: &mut compositor::Context, _args: Args, event: PromptEvent) -> 
 /// Update the [`Document`] if it has been modified.
 fn update(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> anyhow::Result<()> {
     if event != PromptEvent::Validate {
+        return Ok(());
+    }
+    if file_tree_request(cx, Request::Write { close: false }) {
         return Ok(());
     }
 

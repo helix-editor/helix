@@ -48,7 +48,6 @@ use helix_view::{
     document::{FormatterError, Mode, SCRATCH_BUFFER_NAME},
     editor::{Action, Motion},
     expansion,
-    graphics::Rect,
     info::Info,
     input::KeyEvent,
     keyboard::KeyCode,
@@ -920,16 +919,23 @@ fn goto_previous_buffer(cx: &mut Context) {
 }
 
 fn goto_buffer(editor: &mut Editor, direction: Direction, count: usize) {
-    let current = view!(editor).doc;
+    let Some(current) = editor.tree.focused_split() else {
+        return;
+    };
+    let current = editor.tree.get(current).doc;
+    let documents = || {
+        let documents = editor.documents.iter();
+        documents.filter_map(|(id, doc)| (!doc.is_file_tree()).then_some(id))
+    };
 
     let id = match direction {
         Direction::Forward => {
-            let iter = editor.documents.keys();
+            let iter = documents();
             // skip 'count' times past current buffer
             iter.cycle().skip_while(|id| *id != &current).nth(count)
         }
         Direction::Backward => {
-            let iter = editor.documents.keys();
+            let iter = documents();
             // skip 'count' times past current buffer
             iter.rev()
                 .cycle()
@@ -3279,29 +3285,16 @@ fn file_explorer_in_current_directory(cx: &mut Context) {
     }
 }
 
-/// Runs `f` with the editor view once the current command is done.
-fn with_editor_view(
-    cx: &mut Context,
-    f: impl FnOnce(&mut ui::EditorView, &mut Editor, Rect) + 'static,
-) {
-    cx.callback.push(Box::new(move |compositor, cx| {
-        let screen = compositor.size();
-        if let Some(editor_view) = compositor.find::<ui::EditorView>() {
-            f(editor_view, cx.editor, screen);
-        }
+fn toggle_file_tree(cx: &mut Context) {
+    cx.callback.push(Box::new(|compositor, cx| {
+        ui::file_tree::toggle(compositor, cx.editor)
     }));
 }
 
-fn toggle_file_tree(cx: &mut Context) {
-    with_editor_view(cx, |view, editor, screen| {
-        view.toggle_file_tree(editor, screen)
-    });
-}
-
 fn focus_file_tree(cx: &mut Context) {
-    with_editor_view(cx, |view, editor, screen| {
-        view.focus_file_tree(editor, screen)
-    });
+    cx.callback.push(Box::new(|compositor, cx| {
+        ui::file_tree::focus(compositor, cx.editor)
+    }));
 }
 
 struct PathStyleConfig {
@@ -3347,7 +3340,11 @@ impl PathStyleConfig {
 }
 
 fn buffer_picker(cx: &mut Context) {
-    let current = view!(cx.editor).doc;
+    let current = cx
+        .editor
+        .tree
+        .focused_split()
+        .map(|view| cx.editor.tree.get(view).doc);
 
     struct BufferMeta<'a> {
         id: DocumentId,
@@ -3364,14 +3361,14 @@ fn buffer_picker(cx: &mut Context) {
             .map(ToOwned::to_owned)
             .map(helix_stdx::path::get_relative_path),
         is_modified: doc.is_modified(),
-        is_current: doc.id() == current,
+        is_current: Some(doc.id()) == current,
         focused_at: doc.focused_at,
     };
 
     let mut items = cx
         .editor
-        .documents
-        .values()
+        .documents()
+        .filter(|doc| !doc.is_file_tree())
         .map(new_meta)
         .collect::<Vec<BufferMeta>>();
 
@@ -3489,8 +3486,8 @@ fn jumplist_picker(cx: &mut Context) {
         1, // path
         cx.editor
             .tree
-            .views()
-            .flat_map(|(view, _)| view.jumps.iter().rev().map(|jump| new_meta(view, jump))),
+            .traverse()
+            .flat_map(|(_, view)| view.jumps.iter().rev().map(|jump| new_meta(view, jump))),
         PathStyleConfig::new(&cx.editor.theme),
         |cx, meta, action| {
             cx.editor.switch(meta.id, action);
@@ -5983,42 +5980,19 @@ fn save_selection(cx: &mut Context) {
 }
 
 fn rotate_view(cx: &mut Context) {
-    let current = cx.editor.tree.focus;
-    cx.editor.focus_next();
-    if cx.editor.tree.focus == current {
-        with_editor_view(cx, |view, editor, screen| {
-            view.focus_open_file_tree(editor, screen)
-        });
-    }
+    cx.editor.focus_next()
 }
 
 fn rotate_view_reverse(cx: &mut Context) {
-    let current = cx.editor.tree.focus;
-    cx.editor.focus_prev();
-    if cx.editor.tree.focus == current {
-        with_editor_view(cx, |view, editor, screen| {
-            view.focus_open_file_tree(editor, screen)
-        });
-    }
-}
-
-/// Focuses the split to the left or right, or the file tree if there's no other split before it.
-fn jump_view_horizontal(cx: &mut Context, direction: tree::Direction) {
-    let current = cx.editor.tree.focus;
-    cx.editor.focus_direction(direction);
-    if cx.editor.tree.focus == current {
-        with_editor_view(cx, move |view, editor, screen| {
-            view.focus_file_tree_in_direction(editor, screen, direction)
-        });
-    }
+    cx.editor.focus_prev()
 }
 
 fn jump_view_right(cx: &mut Context) {
-    jump_view_horizontal(cx, tree::Direction::Right)
+    cx.editor.focus_direction(tree::Direction::Right)
 }
 
 fn jump_view_left(cx: &mut Context) {
-    jump_view_horizontal(cx, tree::Direction::Left)
+    cx.editor.focus_direction(tree::Direction::Left)
 }
 
 fn jump_view_up(cx: &mut Context) {
@@ -6085,7 +6059,13 @@ fn vsplit_new(cx: &mut Context) {
 }
 
 fn wclose(cx: &mut Context) {
-    if cx.editor.tree.views().count() == 1 {
+    if doc!(cx.editor).is_file_tree() {
+        cx.callback.push(Box::new(|compositor, cx| {
+            ui::file_tree::request(compositor, cx.editor, ui::file_tree::Request::Close)
+        }));
+        return;
+    }
+    if cx.editor.tree.traverse().count() == 1 {
         if let Err(err) = typed::buffers_remaining_impl(cx.editor) {
             cx.editor.set_error(err.to_string());
             return;
@@ -6097,14 +6077,10 @@ fn wclose(cx: &mut Context) {
 }
 
 fn wonly(cx: &mut Context) {
-    let views = cx
-        .editor
-        .tree
-        .views()
-        .map(|(v, focus)| (v.id, focus))
-        .collect::<Vec<_>>();
-    for (view_id, focus) in views {
-        if !focus {
+    let focused = cx.editor.tree.focused_split();
+    let views: Vec<_> = cx.editor.tree.traverse().map(|(id, _)| id).collect();
+    for view_id in views {
+        if Some(view_id) != focused {
             cx.editor.close(view_id);
         }
     }

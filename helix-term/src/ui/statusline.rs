@@ -62,8 +62,19 @@ pub fn render(context: &mut RenderContext, viewport: Rect, surface: &mut Surface
     // Left side of the status line.
 
     let config = context.editor.config();
+    let mut statusline = config.statusline.clone();
+    if context.doc.is_file_tree() {
+        // there is only room for what matters in the file tree
+        statusline.left = vec![
+            StatusLineElementID::Mode,
+            StatusLineElementID::FileName,
+            StatusLineElementID::FileModificationIndicator,
+        ];
+        statusline.center = Vec::new();
+        statusline.right = Vec::new();
+    }
 
-    for element_id in &config.statusline.left {
+    for element_id in &statusline.left {
         let render = get_render_function(*element_id);
         (render)(context, |context, span| {
             append(&mut context.parts.left, span, base_style)
@@ -79,7 +90,7 @@ pub fn render(context: &mut RenderContext, viewport: Rect, surface: &mut Surface
 
     // Right side of the status line.
 
-    for element_id in &config.statusline.right {
+    for element_id in &statusline.right {
         let render = get_render_function(*element_id);
         (render)(context, |context, span| {
             append(&mut context.parts.right, span, base_style)
@@ -98,7 +109,7 @@ pub fn render(context: &mut RenderContext, viewport: Rect, surface: &mut Surface
 
     // Center of the status line.
 
-    for element_id in &config.statusline.center {
+    for element_id in &statusline.center {
         let render = get_render_function(*element_id);
         (render)(context, |context, span| {
             append(&mut context.parts.center, span, base_style)
@@ -447,14 +458,7 @@ fn render_file_name<'a, F>(context: &mut RenderContext<'a>, write: F)
 where
     F: Fn(&mut RenderContext<'a>, Span<'a>) + Copy,
 {
-    let title = {
-        let rel_path = context.doc.relative_path();
-        let path = rel_path
-            .as_ref()
-            .map(|p| p.to_string_lossy())
-            .unwrap_or_else(|| SCRATCH_BUFFER_NAME.into());
-        format!(" {} ", path)
-    };
+    let title = { format!(" {} ", context.doc.display_name()) };
 
     write(context, title.into());
 }

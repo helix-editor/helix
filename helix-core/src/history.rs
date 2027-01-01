@@ -114,6 +114,12 @@ impl History {
         self.current
     }
 
+    /// The parent of a revision, and the transaction that leads from there to the revision.
+    pub fn revision(&self, revision: usize) -> (usize, &Transaction) {
+        let revision = &self.revisions[revision];
+        (revision.parent, &revision.transaction)
+    }
+
     #[inline]
     pub const fn at_root(&self) -> bool {
         self.current == 0

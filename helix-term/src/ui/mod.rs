@@ -1,7 +1,7 @@
 mod completion;
 mod document;
 pub(crate) mod editor;
-mod file_tree;
+pub(crate) mod file_tree;
 mod info;
 pub mod lsp;
 mod markdown;
@@ -456,7 +456,8 @@ pub mod completers {
     }
 
     pub fn buffer(editor: &Editor, input: &str) -> Vec<Completion> {
-        let names = editor.documents.values().map(|doc| {
+        let documents = editor.documents().filter(|doc| !doc.is_file_tree());
+        let names = documents.map(|doc| {
             doc.relative_path()
                 .map(|p| p.display().to_string().into())
                 .unwrap_or_else(|| Cow::from(SCRATCH_BUFFER_NAME))
