@@ -209,6 +209,7 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
             "J" => swap_view_down,
             "e" => focus_file_tree,
             "T" => focus_terminal,
+            "i" => focus_agent,
             "n" => { "New split scratch buffer"
                 "C-s" | "s" => hsplit_new,
                 "C-v" | "v" => vsplit_new,
@@ -230,6 +231,14 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
             "e" => file_explorer,
             "E" => toggle_file_tree,
             "t" => toggle_terminal,
+            "i" => { "Agent"
+                "i" => toggle_agent,
+                "a" => agent_mention,
+                "p" => agent_permission,
+                "o" => agent_options,
+                "c" => agent_stop,
+                "n" => agent_new_session,
+            },
             "." => file_explorer_in_current_buffer_directory,
             "b" => buffer_picker,
             "j" => jumplist_picker,
@@ -280,6 +289,7 @@ pub fn default() -> HashMap<Mode, KeyTrie> {
                 "L" => swap_view_right,
                 "e" => focus_file_tree,
                 "T" => focus_terminal,
+                "i" => focus_agent,
                 "n" => { "New split scratch buffer"
                     "C-s" | "s" => hsplit_new,
                     "C-v" | "v" => vsplit_new,

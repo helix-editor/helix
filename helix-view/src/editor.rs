@@ -358,6 +358,55 @@ pub enum TerminalPosition {
     Right,
 }
 
+/// Options for the agent pane.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default, deny_unknown_fields)]
+pub struct AgentConfig {
+    /// The side of the editor that the pane is docked to. Defaults to right.
+    pub position: AgentPosition,
+    /// The width of the pane in columns, including its border. Defaults to 70.
+    pub width: u16,
+    /// The height of the message box in lines, including its statusline. Defaults to 8.
+    pub prompt_height: u16,
+    /// The ACP agent to run and its arguments. Defaults to `claude-agent-acp`.
+    pub command: Vec<String>,
+    /// Options to set in each new session, by their ids, like `mode` or `model`.
+    pub options: BTreeMap<String, String>,
+    /// Whether Enter sends the message in insert mode. If not, it starts a new line, and the
+    /// message is sent in normal mode. Defaults to true.
+    pub enter_sends: bool,
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            position: AgentPosition::default(),
+            width: 70,
+            prompt_height: 8,
+            command: vec!["claude-agent-acp".into()],
+            options: BTreeMap::new(),
+            enter_sends: true,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AgentPosition {
+    Left,
+    #[default]
+    Right,
+}
+
+impl From<AgentPosition> for tree::Direction {
+    fn from(position: AgentPosition) -> Self {
+        match position {
+            AgentPosition::Left => Self::Left,
+            AgentPosition::Right => Self::Right,
+        }
+    }
+}
+
 impl From<TerminalPosition> for tree::Direction {
     fn from(position: TerminalPosition) -> Self {
         match position {
@@ -471,6 +520,7 @@ pub struct Config {
     pub file_explorer: FileExplorerConfig,
     pub file_tree: FileTreeConfig,
     pub terminal_pane: TerminalPaneConfig,
+    pub agent: AgentConfig,
     /// Configuration of the statusline elements
     pub statusline: StatusLineConfig,
     /// Shape for cursor in each mode
@@ -1285,6 +1335,7 @@ impl Default for Config {
             file_explorer: FileExplorerConfig::default(),
             file_tree: FileTreeConfig::default(),
             terminal_pane: TerminalPaneConfig::default(),
+            agent: AgentConfig::default(),
             statusline: StatusLineConfig::default(),
             cursor_shape: CursorShapeConfig::default(),
             true_color: false,
@@ -1488,6 +1539,7 @@ fn pane_gutters(kind: DockKind) -> GutterConfig {
         DockKind::FileTree => vec![GutterType::Spacer].into(),
         // the program uses the full width
         DockKind::Terminal => Vec::new().into(),
+        DockKind::Agent | DockKind::AgentPrompt => vec![GutterType::Spacer].into(),
     }
 }
 
@@ -2267,6 +2319,43 @@ impl Editor {
         (view_id, doc_id)
     }
 
+    /// Opens the panes of the agent, which must not be open yet: one for its output, and one for
+    /// `prompt`, the message to it.
+    pub fn open_agent_panes(
+        &mut self,
+        name: String,
+        prompt: helix_core::Rope,
+    ) -> [(ViewId, DocumentId); 2] {
+        let config = self.config().agent.clone();
+        let layouts = [
+            (DockKind::Agent, name, "\n".into(), config.width),
+            (
+                DockKind::AgentPrompt,
+                "Message".into(),
+                prompt,
+                config.prompt_height,
+            ),
+        ];
+        let panes = layouts.map(|(kind, name, text, size)| {
+            let mut doc = Document::from(text, None, self.config.clone(), self.syn_loader.clone());
+            doc.pane = Some(Pane::new(kind, name));
+            doc.line_ending = helix_core::LineEnding::LF;
+            doc.indent_style = helix_core::indent::IndentStyle::Spaces(4);
+            let loader = self.syn_loader.load();
+            if let Err(err) = doc.set_language_by_language_id("markdown", &loader) {
+                log::warn!("No highlighting for the agent: {err}");
+            }
+            drop(loader);
+            let doc_id = self.new_document(doc);
+            let view = View::new(doc_id, pane_gutters(kind));
+            let view_id = self.tree.dock(kind, view, config.position.into(), size);
+            doc_mut!(self, &doc_id).ensure_view_init(view_id);
+            (view_id, doc_id)
+        });
+        self._refresh();
+        panes
+    }
+
     fn remove_pane_document(&mut self, doc_id: DocumentId) {
         self.saves.remove(&doc_id);
         self.documents.remove(&doc_id);
@@ -2458,6 +2547,7 @@ impl Editor {
     pub fn resize(&mut self, area: Rect) {
         let config = self.config();
         let (files, terminal) = (&config.file_tree, &config.terminal_pane);
+        let agent = &config.agent;
         let is_changed = self.tree.resize(area)
             | self
                 .tree
@@ -2466,6 +2556,14 @@ impl Editor {
                 DockKind::Terminal,
                 terminal.position.into(),
                 terminal.size(),
+            )
+            | self
+                .tree
+                .set_dock_layout(DockKind::Agent, agent.position.into(), agent.width)
+            | self.tree.set_dock_layout(
+                DockKind::AgentPrompt,
+                agent.position.into(),
+                agent.prompt_height,
             );
         if is_changed {
             self._refresh();

@@ -9,6 +9,7 @@
 - [`[editor.file-explorer]` Section](#editorfile-explorer-section)
 - [`[editor.file-tree]` Section](#editorfile-tree-section)
 - [`[editor.terminal-pane]` Section](#editorterminal-pane-section)
+- [`[editor.agent]` Section](#editoragent-section)
 - [`[editor.buffer-picker]` Section](#editorbuffer-picker-section)
 - [`[editor.auto-pairs]` Section](#editorauto-pairs-section)
 - [`[editor.auto-save]` Section](#editorauto-save-section)
@@ -274,6 +275,26 @@ Options for the [terminal pane](./terminal.md). Changes to `shell` and `scrollba
 |`shell` | The program to run and its arguments, like `["fish", "--private"]`. Your default shell if it's empty | `[]`
 |`scrollback` | How many lines to keep that were scrolled off the screen | `10000`
 |`escape-to-normal-mode` | Whether `Escape` goes to normal mode unless the program uses the alternate screen. Otherwise it always goes to the program, and `Ctrl-\` goes to normal mode | `true`
+
+### `[editor.agent]` Section
+
+Options for the [agent pane](./agent.md). Changes to `command` and `options` apply to the next conversation.
+
+| Key | Description | Default |
+|--|--|---------|
+|`position` | The side of the editor that the pane is docked to, `left` or `right` | `right`
+|`width` | Width of the pane in columns, including its border. At least 20 columns are left to the editor | `70`
+|`prompt-height` | Height of the message in lines, including its statusline | `8`
+|`command` | The agent to run and its arguments. It has to speak the Agent Client Protocol | `["claude-agent-acp"]`
+|`options` | Options to set in each new conversation, by the ids that the agent gives them | `{}`
+|`enter-sends` | Whether `Enter` sends the message in insert mode. Otherwise it starts a new line | `true`
+
+For example, to let Claude always ask before it changes something, and to choose its model:
+
+```toml
+[editor.agent]
+options = { mode = "default", model = "opus" }
+```
 
 ### `[editor.buffer-picker]` Section
 

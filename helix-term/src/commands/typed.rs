@@ -82,6 +82,21 @@ fn pane_request(cx: &mut compositor::Context, request: Request) -> bool {
         }
         return true;
     }
+    if doc!(cx.editor).is_agent() || doc!(cx.editor).is_agent_prompt() {
+        cx.jobs
+            .after_event
+            .push(Box::new(move |editor, compositor| match request {
+                Request::Close | Request::Write { close: true } => ui::agent::hide(editor),
+                Request::Discard => ui::agent::end(compositor, editor),
+                Request::Write { close: false } if doc!(editor).is_agent_prompt() => {
+                    ui::agent::send(compositor, editor)
+                }
+                Request::Write { close: false } | Request::Reload => {
+                    editor.set_error("The conversation with the agent isn't a file")
+                }
+            }));
+        return true;
+    }
     if !doc!(cx.editor).is_file_tree() {
         return false;
     }
@@ -595,6 +610,9 @@ fn write(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> anyhow
     if doc!(cx.editor).is_file_tree() && !args.is_empty() {
         bail!("The file tree can't be written to a file");
     }
+    if doc!(cx.editor).is_agent_prompt() && !args.is_empty() {
+        bail!("The message can't be written to a file");
+    }
     if pane_request(cx, Request::Write { close: false }) {
         return Ok(());
     }
@@ -616,6 +634,9 @@ fn force_write(cx: &mut compositor::Context, args: Args, event: PromptEvent) -> 
     }
     if doc!(cx.editor).is_file_tree() && !args.is_empty() {
         bail!("The file tree can't be written to a file");
+    }
+    if doc!(cx.editor).is_agent_prompt() && !args.is_empty() {
+        bail!("The message can't be written to a file");
     }
     if pane_request(cx, Request::Write { close: false }) {
         return Ok(());
@@ -1700,62 +1721,57 @@ fn reload(cx: &mut compositor::Context, _args: Args, event: PromptEvent) -> anyh
     Ok(())
 }
 
+/// Discards the changes to a document and reads its file again.
+pub(crate) fn reload_document(editor: &mut Editor, doc_id: DocumentId) -> anyhow::Result<()> {
+    let scrolloff = editor.config().scrolloff;
+    let split = editor.tree.focused_split();
+    let split = split.unwrap_or_else(|| view!(editor).id);
+
+    let doc = doc_mut!(editor, &doc_id);
+    let mut view_ids: Vec<_> = doc.selections().keys().cloned().collect();
+    if view_ids.is_empty() {
+        doc.ensure_view_init(split);
+        view_ids.push(split);
+    }
+    // There is at least 1 view at this point.
+    let view = view_mut!(editor, view_ids[0]);
+
+    // Per-document trust: each doc's workspace may differ.
+    let trust_full = editor
+        .workspace_trust
+        .query(
+            doc.workspace_root(),
+            helix_loader::workspace_trust::TrustQuery::Git,
+        )
+        .is_trusted();
+    doc.reload(view, &editor.diff_providers, trust_full)?;
+
+    if let Some(path) = doc.path().map(ToOwned::to_owned) {
+        editor
+            .language_servers
+            .file_event_handler
+            .file_changed(path);
+    }
+
+    for view_id in view_ids {
+        let view = view_mut!(editor, view_id);
+        if view.doc.eq(&doc_id) {
+            view.ensure_cursor_in_view(doc, scrolloff);
+        }
+    }
+    Ok(())
+}
+
 fn reload_all(cx: &mut compositor::Context, _args: Args, event: PromptEvent) -> anyhow::Result<()> {
     if event != PromptEvent::Validate {
         return Ok(());
     }
 
-    let scrolloff = cx.editor.config().scrolloff;
-    let view_id = view!(cx.editor).id;
-
-    let docs_view_ids: Vec<(DocumentId, Vec<ViewId>)> = cx
-        .editor
-        .documents_mut()
-        .filter(|doc| !doc.is_pane())
-        .map(|doc| {
-            let mut view_ids: Vec<_> = doc.selections().keys().cloned().collect();
-
-            if view_ids.is_empty() {
-                doc.ensure_view_init(view_id);
-                view_ids.push(view_id);
-            };
-
-            (doc.id(), view_ids)
-        })
-        .collect();
-
-    for (doc_id, view_ids) in docs_view_ids {
-        let doc = doc_mut!(cx.editor, &doc_id);
-
-        // Every doc is guaranteed to have at least 1 view at this point.
-        let view = view_mut!(cx.editor, view_ids[0]);
-
-        // Per-document trust: each doc's workspace may differ.
-        let trust_full = cx
-            .editor
-            .workspace_trust
-            .query(
-                doc.workspace_root(),
-                helix_loader::workspace_trust::TrustQuery::Git,
-            )
-            .is_trusted();
-        if let Err(error) = doc.reload(view, &cx.editor.diff_providers, trust_full) {
+    let documents = cx.editor.documents().filter(|doc| !doc.is_pane());
+    let documents: Vec<_> = documents.map(|doc| doc.id()).collect();
+    for doc_id in documents {
+        if let Err(error) = reload_document(cx.editor, doc_id) {
             cx.editor.set_error(format!("{}", error));
-            continue;
-        }
-
-        if let Some(path) = doc.path().map(ToOwned::to_owned) {
-            cx.editor
-                .language_servers
-                .file_event_handler
-                .file_changed(path);
-        }
-
-        for view_id in view_ids {
-            let view = view_mut!(cx.editor, view_id);
-            if view.doc.eq(&doc_id) {
-                view.ensure_cursor_in_view(doc, scrolloff);
-            }
         }
     }
 

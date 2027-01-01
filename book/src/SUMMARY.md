@@ -13,6 +13,7 @@
   - [Pickers](./pickers.md)
   - [File tree](./file-tree.md)
   - [Terminal](./terminal.md)
+  - [Agent](./agent.md)
   - [Jumplist](./jumplist.md)
   - [Keymap](./keymap.md)
   - [Command line](./command-line.md)

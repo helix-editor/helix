@@ -27,6 +27,9 @@ pub struct Tree {
 pub enum DockKind {
     FileTree,
     Terminal,
+    Agent,
+    /// What is typed to the agent. It's within the dock of the agent, at the bottom.
+    AgentPrompt,
 }
 
 /// The narrowest dock worth drawing, and the columns that are always left to the splits.
@@ -47,6 +50,20 @@ struct Dock {
     /// The height if it's above or below the splits, otherwise the width with the border towards
     /// the splits.
     size: u16,
+}
+
+/// Divides the dock of the agent into the output and the prompt below it. The output gets the whole
+/// area if there isn't enough room for both.
+fn prompt_areas(area: Rect, height: u16) -> (Rect, Rect) {
+    let room = area.height.saturating_sub(MIN_DOCK_HEIGHT);
+    if room < MIN_DOCK_HEIGHT {
+        return (area, Rect::default());
+    }
+    let height = height.clamp(MIN_DOCK_HEIGHT, room);
+    (
+        area.clip_bottom(height),
+        area.clip_top(area.height - height),
+    )
 }
 
 /// Divides `area` into the dock, without its border, and the rest. Returns `None` if there isn't
@@ -213,6 +230,12 @@ impl Tree {
         docks.filter(|dock| self.is_visible(dock.view))
     }
 
+    /// The docks that there is room for without the ones that are within another dock.
+    fn outer_docks(&self) -> impl DoubleEndedIterator<Item = &Dock> {
+        let docks = self.visible_docks();
+        docks.filter(|dock| dock.kind != DockKind::AgentPrompt)
+    }
+
     pub fn set_dock_layout(&mut self, kind: DockKind, side: Direction, size: u16) -> bool {
         match self.docks.iter_mut().find(|dock| dock.kind == kind) {
             Some(dock) if (dock.side, dock.size) != (side, size) => {
@@ -227,22 +250,32 @@ impl Tree {
 
     /// The split or dock to go to from `view`.
     pub fn find_in_direction(&self, view: ViewId, direction: Direction) -> Option<ViewId> {
+        let agent = self.docked(DockKind::Agent);
+        let prompt = self.docked(DockKind::AgentPrompt);
+        let prompt = prompt.filter(|&prompt| self.is_visible(prompt));
+        match direction {
+            Direction::Down if Some(view) == agent && prompt.is_some() => return prompt,
+            Direction::Up if Some(view) == prompt => return agent,
+            _ => (),
+        }
+        // from here on the prompt is a part of the agent's dock
+        let view = agent.filter(|_| Some(view) == prompt).unwrap_or(view);
         let on_this_side = |dock: &&Dock| dock.side == direction;
         let Some(dock) = self.docks.iter().find(|dock| dock.view == view) else {
             return self.find_split_in_direction(view, direction).or_else(|| {
-                let mut docks = self.visible_docks().rev();
+                let mut docks = self.outer_docks().rev();
                 docks.find(on_this_side).map(|dock| dock.view)
             });
         };
         if direction == dock.side.opposite() {
             // another dock can be between this one and the splits
             return self
-                .visible_docks()
+                .outer_docks()
                 .find(|other| other.kind > dock.kind && other.side == dock.side)
                 .map(|dock| dock.view)
                 .or_else(|| self.focused_split());
         }
-        let mut outer = self.visible_docks().rev();
+        let mut outer = self.outer_docks().rev();
         outer
             .find(|other| other.kind < dock.kind && on_this_side(other))
             .map(|dock| dock.view)
@@ -535,8 +568,21 @@ impl Tree {
         let mut splits_area = self.area;
         for index in 0..self.docks.len() {
             let Dock {
-                view, side, size, ..
+                kind,
+                view,
+                side,
+                size,
             } = self.docks[index];
+            if kind == DockKind::AgentPrompt {
+                let Some(agent) = self.docked(DockKind::Agent) else {
+                    self.get_mut(view).area = Rect::default();
+                    continue;
+                };
+                let (output, prompt) = prompt_areas(self.get(agent).area, size);
+                self.get_mut(agent).area = output;
+                self.get_mut(view).area = prompt;
+                continue;
+            }
             let areas = dock_areas(splits_area, side, size);
             // a view without an area isn't drawn
             let (dock_area, rest) = areas.unwrap_or((Rect::default(), splits_area));

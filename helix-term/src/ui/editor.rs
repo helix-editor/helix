@@ -6,6 +6,7 @@ use crate::{
     key,
     keymap::{KeymapResult, Keymaps},
     ui::{
+        agent::Agent,
         document::{render_document, LinePos, TextRenderer},
         file_tree::FileTree,
         statusline,
@@ -47,6 +48,7 @@ pub struct EditorView {
     spinners: ProgressSpinners,
     pub(super) file_tree: FileTree,
     pub(super) terminal: Terminal,
+    pub(super) agent: Agent,
     /// Tracks if the terminal window is focused by reaction to terminal focus events
     terminal_focused: bool,
 }
@@ -73,6 +75,7 @@ impl EditorView {
             spinners: ProgressSpinners::default(),
             file_tree: FileTree::default(),
             terminal: Terminal::default(),
+            agent: Agent::default(),
             terminal_focused: true,
         }
     }
@@ -1006,6 +1009,7 @@ impl EditorView {
                     cxt.register,
                     cxt.count(),
                 )
+                || self.agent.handle_command(cxt.editor, command.name())
             {
                 return;
             }
@@ -1094,12 +1098,10 @@ impl EditorView {
                 cxt.editor.count = NonZeroUsize::new(i);
             }
             // special handling for repeat operator
-            (key!('.'), _)
-                if self.keymaps.pending().is_empty() && doc!(cxt.editor).is_terminal() =>
-            {
+            (key!('.'), _) if self.keymaps.pending().is_empty() && doc!(cxt.editor).is_output() => {
                 cxt.editor.count = None;
                 cxt.editor
-                    .set_error("What was typed in a buffer can't be repeated in the terminal");
+                    .set_error("What was typed in a buffer can't be repeated in this pane");
             }
             (key!('.'), _) if self.keymaps.pending().is_empty() => {
                 self.file_tree.mark_typed(cxt.editor);
@@ -1152,7 +1154,8 @@ impl EditorView {
             _ if self.keymaps.pending().is_empty()
                 && self.keymaps.sticky().is_none()
                 && !self.keymaps.contains_key(mode, event)
-                && self.file_tree.handle_key(cxt.editor, event) =>
+                && (self.file_tree.handle_key(cxt.editor, event)
+                    || self.agent.handle_key(cxt, event)) =>
             {
                 cxt.editor.count = None;
             }
@@ -1547,6 +1550,7 @@ impl Component for EditorView {
         context: &mut crate::compositor::Context,
     ) -> EventResult {
         self.file_tree.sync(context.editor);
+        self.agent.save_draft(context.editor);
 
         let mut cx = commands::Context {
             editor: context.editor,
@@ -1594,6 +1598,14 @@ impl Component for EditorView {
                 cx.editor.status_msg = None;
 
                 if self.terminal.handle_key(cx.editor, key) {
+                    return EventResult::Consumed(None);
+                }
+
+                let is_waiting = self.on_next_key.is_some() || !self.keymaps.pending().is_empty();
+                if !is_waiting
+                    && self.completion.is_none()
+                    && self.agent.handle_special_key(cx.editor, key)
+                {
                     return EventResult::Consumed(None);
                 }
 
@@ -1748,6 +1760,7 @@ impl Component for EditorView {
         cx.editor.resize(editor_area);
         self.file_tree.sync(cx.editor);
         self.terminal.sync(cx.editor);
+        self.agent.sync(cx.editor);
 
         if use_bufferline {
             Self::render_bufferline(cx.editor, area.with_height(1), surface);

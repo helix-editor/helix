@@ -412,6 +412,13 @@ impl MappableCommand {
         focus_file_tree, "Focus the file tree pane, opening it if needed",
         toggle_terminal, "Open the terminal pane and type into it, or hide it",
         focus_terminal, "Type into the terminal pane, opening it if needed",
+        toggle_agent, "Open the agent pane and write a message, or hide it",
+        focus_agent, "Write a message to the agent, opening the pane if needed",
+        agent_mention, "Mention the selected lines or the file in the message to the agent",
+        agent_permission, "Answer whether the agent may use a tool",
+        agent_options, "Open picker for the agent's mode, model and other options",
+        agent_stop, "Stop what the agent does",
+        agent_new_session, "Start a new conversation with the agent",
         code_action, "Perform code action",
         buffer_picker, "Open buffer picker",
         jumplist_picker, "Open jumplist picker",
@@ -3311,6 +3318,48 @@ fn focus_terminal(cx: &mut Context) {
     }));
 }
 
+fn toggle_agent(cx: &mut Context) {
+    cx.callback.push(Box::new(|compositor, cx| {
+        ui::agent::toggle(compositor, cx.editor)
+    }));
+}
+
+fn focus_agent(cx: &mut Context) {
+    cx.callback.push(Box::new(|compositor, cx| {
+        ui::agent::focus(compositor, cx.editor);
+    }));
+}
+
+fn agent_mention(cx: &mut Context) {
+    cx.callback.push(Box::new(|compositor, cx| {
+        ui::agent::mention(compositor, cx.editor)
+    }));
+}
+
+fn agent_permission(cx: &mut Context) {
+    cx.callback.push(Box::new(|compositor, cx| {
+        ui::agent::ask_permission(compositor, cx.editor)
+    }));
+}
+
+fn agent_options(cx: &mut Context) {
+    cx.callback.push(Box::new(|compositor, cx| {
+        ui::agent::pick_option(compositor, cx.editor)
+    }));
+}
+
+fn agent_stop(cx: &mut Context) {
+    cx.callback.push(Box::new(|compositor, cx| {
+        ui::agent::stop(compositor, cx.editor)
+    }));
+}
+
+fn agent_new_session(cx: &mut Context) {
+    cx.callback.push(Box::new(|compositor, cx| {
+        ui::agent::new_session(compositor, cx.editor)
+    }));
+}
+
 struct PathStyleConfig {
     directory_style: Style,
     number_style: Style,
@@ -6081,6 +6130,10 @@ fn wclose(cx: &mut Context) {
     }
     if doc!(cx.editor).is_terminal() {
         ui::terminal::hide(cx.editor);
+        return;
+    }
+    if doc!(cx.editor).is_agent() || doc!(cx.editor).is_agent_prompt() {
+        ui::agent::hide(cx.editor);
         return;
     }
     if cx.editor.tree.traverse().count() == 1 {

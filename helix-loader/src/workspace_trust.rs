@@ -62,6 +62,8 @@ pub enum TrustQuery {
     LocalConfig,
     /// Query whether git integration can trust the .git/config
     Git,
+    /// Query whether coding agents can be started, which run the hooks that a workspace sets
+    Agent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -348,7 +350,8 @@ fn demote_for_query(status: TrustStatus, query: TrustQuery) -> TrustStatus {
     // still rely on globally-configured binaries that weren't part of the changed surface, so they
     // remain Trusted; other queries demote to Untrusted until the user re-trusts.
     match (status, query) {
-        (TrustStatus::Stale, TrustQuery::Lsp) => TrustStatus::Trusted,
+        // agents don't read `.helix/` either
+        (TrustStatus::Stale, TrustQuery::Lsp | TrustQuery::Agent) => TrustStatus::Trusted,
         (TrustStatus::Stale, _) => TrustStatus::Untrusted,
         _ => status,
     }

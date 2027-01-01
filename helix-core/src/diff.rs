@@ -1,7 +1,11 @@
+use std::fmt;
 use std::ops::Range;
 use std::time::Instant;
 
-use imara_diff::{Algorithm, Diff, Hunk, IndentHeuristic, IndentLevel, InternedInput};
+use imara_diff::{
+    Algorithm, BasicLineDiffPrinter, Diff, Hunk, IndentHeuristic, IndentLevel, InternedInput,
+    Token, UnifiedDiffConfig, UnifiedDiffPrinter,
+};
 use ropey::RopeSlice;
 
 use crate::{ChangeSet, Rope, Tendril, Transaction};
@@ -168,9 +172,59 @@ pub fn compare_ropes(before: &Rope, after: &Rope) -> Transaction {
     res
 }
 
+struct HunkPrinter<'a>(BasicLineDiffPrinter<'a, str>);
+
+impl UnifiedDiffPrinter for HunkPrinter<'_> {
+    fn display_header(
+        &self,
+        mut f: impl fmt::Write,
+        start_before: u32,
+        _: u32,
+        _: u32,
+        _: u32,
+    ) -> fmt::Result {
+        // the line numbers would be wrong if this isn't the whole file
+        if start_before > 0 {
+            writeln!(f, "@@")?;
+        }
+        Ok(())
+    }
+
+    fn display_context_token(&self, f: impl fmt::Write, token: Token) -> fmt::Result {
+        self.0.display_context_token(f, token)
+    }
+
+    fn display_hunk(&self, f: impl fmt::Write, before: &[Token], after: &[Token]) -> fmt::Result {
+        self.0.display_hunk(f, before, after)
+    }
+}
+
+/// The lines that were removed, added and around them, like in a unified diff. There are no line
+/// numbers, so that it also fits for parts of a file.
+pub fn display_diff(before: &str, after: &str) -> String {
+    let input = InternedInput::new(before, after);
+    let mut diff = Diff::compute(Algorithm::Histogram, &input);
+    diff.postprocess_lines(&input);
+    let printer = HunkPrinter(BasicLineDiffPrinter(&input.interner));
+    diff.unified_diff(&printer, UnifiedDiffConfig::default(), &input)
+        .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn displays_diffs() {
+        assert_eq!(display_diff("a\nb\n", "a\nc\n"), " a\n-b\n+c\n");
+        assert_eq!(display_diff("", "a\nb"), "+a\n+b\n");
+        assert_eq!(display_diff("a", ""), "-a\n");
+        assert_eq!(display_diff("a", "a"), "");
+        assert_eq!(
+            display_diff("1\n2\n3\n4\n5\n6\n7\n8\n", "1\n2\n3\n4\n5\n6\n7\n9\n"),
+            "@@\n 5\n 6\n 7\n-8\n+9\n"
+        );
+    }
 
     fn test_identity(a: &str, b: &str) {
         let mut old = Rope::from(a);

@@ -249,7 +249,7 @@ impl Pane {
                 && selection.primary().len() <= 1
                 && selection.primary().cursor_line(doc.text().slice(..)) >= old_line;
 
-        doc.update_terminal(view, changes, content.styles.clone());
+        doc.update_output(view, changes, content.styles.clone());
 
         if is_following {
             let text = doc.text();

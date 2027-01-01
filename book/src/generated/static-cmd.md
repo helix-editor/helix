@@ -107,6 +107,13 @@
 | `focus_file_tree` | Focus the file tree pane, opening it if needed | normal: `` <C-w>e ``, `` <space>we ``, select: `` <C-w>e ``, `` <space>we `` |
 | `toggle_terminal` | Open the terminal pane and type into it, or hide it | normal: `` <space>t ``, select: `` <space>t `` |
 | `focus_terminal` | Type into the terminal pane, opening it if needed | normal: `` <C-w>T ``, `` <space>wT ``, select: `` <C-w>T ``, `` <space>wT `` |
+| `toggle_agent` | Open the agent pane and write a message, or hide it | normal: `` <space>ii ``, select: `` <space>ii `` |
+| `focus_agent` | Write a message to the agent, opening the pane if needed | normal: `` <C-w>i ``, `` <space>wi ``, select: `` <C-w>i ``, `` <space>wi `` |
+| `agent_mention` | Mention the selected lines or the file in the message to the agent | normal: `` <space>ia ``, select: `` <space>ia `` |
+| `agent_permission` | Answer whether the agent may use a tool | normal: `` <space>ip ``, select: `` <space>ip `` |
+| `agent_options` | Open picker for the agent's mode, model and other options | normal: `` <space>io ``, select: `` <space>io `` |
+| `agent_stop` | Stop what the agent does | normal: `` <space>ic ``, select: `` <space>ic `` |
+| `agent_new_session` | Start a new conversation with the agent | normal: `` <space>in ``, select: `` <space>in `` |
 | `code_action` | Perform code action | normal: `` <space>a ``, select: `` <space>a `` |
 | `buffer_picker` | Open buffer picker | normal: `` <space>b ``, select: `` <space>b `` |
 | `jumplist_picker` | Open jumplist picker | normal: `` <space>j ``, select: `` <space>j `` |

@@ -72,6 +72,10 @@ pub fn render(context: &mut RenderContext, viewport: Rect, surface: &mut Surface
         ];
         statusline.center = Vec::new();
         statusline.right = Vec::new();
+    } else if context.doc.is_agent() || context.doc.is_agent_prompt() {
+        statusline.left = vec![StatusLineElementID::Mode, StatusLineElementID::FileName];
+        statusline.center = Vec::new();
+        statusline.right = Vec::new();
     } else if context.doc.is_terminal() {
         statusline.left = vec![StatusLineElementID::Mode, StatusLineElementID::FileName];
         statusline.center = Vec::new();

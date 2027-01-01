@@ -20,7 +20,15 @@
   - [ ] More than one terminal (idea)
   - [ ] Open `file:line:column` under the cursor (idea)
   - [ ] Ask before quitting while something runs in it (idea)
-- [ ] ACP Support, start with claude only
+- [x] ACP Support, start with claude only
+  - [x] Docked pane with the conversation and, below it, the message, which is a normal buffer with helix binds
+  - [x] Runs Claude through its ACP adapter (`claude-agent-acp`), and can set its mode, model and other options
+  - [x] Asks before the agent does something, and shows all of it first
+  - [x] Mention files and selected lines, reload open files that the agent changed (and `u` undoes that)
+  - [ ] Pick up an earlier conversation (idea, `session/list` and `session/load`)
+  - [ ] Complete `@files` and `/commands` in the message (idea)
+  - [ ] Queue messages while the agent works (idea)
+  - [ ] Other agents (idea, `command` can already be set, but nothing else was tried)
 
 ## Notes
 ### File tree pane
@@ -54,11 +62,24 @@ Limits: copies and moves are only recognized for lines yanked or deleted in the 
 - Reading the whole scrollback takes time, so with a lot of output the document is only updated now and then (`is_postponed`). There's no such work in insert mode or while it's hidden.
 - Not done: the kitty keyboard protocol (so programs can't tell `shift-enter` from `enter`), images, clickable links. Windows should work but was never built or tried.
 
+### Agent pane
+- `space i i` opens/hides it, `ctrl-w i` goes to the message, `enter` sends, `ctrl-c` stops, `space i` shows the rest. Docs: `book/src/agent.md`.
+- Needs `npm install -g @agentclientprotocol/claude-agent-acp`, a login from `claude`, and `:workspace-trust`, because the adapter runs the hooks of the project (`TrustQuery::Agent`).
+- Config: `[editor.agent]`. The mode is what Claude's settings say unless `options = { mode = "default" }` makes it always ask.
+- Code in `helix-term/src/ui/agent/`: `client.rs` runs the agent and does JSON-RPC over its stdin and stdout, `protocol.rs` has the types, `transcript.rs` renders the conversation as Markdown and works out the edits for the document, `message.rs` turns `@mentions` into content, `permission.rs` is the popup, `mod.rs` ties it to the editor. `Agent::sync` handles what the agent sent before each frame.
+- It speaks version 1 of ACP with handwritten types. The official crate has lots of types that aren't needed and turns on features of `serde_json` for all of Helix. Unknown updates and values are ignored, as the adapter gets new ones all the time.
+- It tells the agent that it has no capabilities, so there are no `fs/` or `terminal/` requests. Claude's adapter doesn't use `fs/` anyway: it reads and writes the disk itself. So Helix checks the time of open files after each tool call that can change something, and at the end of a turn.
+- The conversation is `DockKind::Agent`, the message `DockKind::AgentPrompt`. The second one is cut out of the first one's area in `Tree::recalculate`, and counts as a part of it when moving between panes.
+- The popup for permission only opens with a key and has no default, so that typing can't allow anything.
+- Trying it without an account: point `ANTHROPIC_BASE_URL` at a small server that streams canned answers of the Messages API. The adapter and Claude Code are the real ones then, only the model isn't.
+- Not done: images, questions with a form (`elicitation`), MCP servers from Helix, paths with spaces in mentions.
+- Not tried: a real Claude account, Windows.
+
 Docks (`helix-view/src/tree.rs`): there can be one view per `DockKind`, the order of the enum is from the outermost to the innermost. For another pane, add a kind, its gutters in `pane_gutters`, and its size in `Editor::resize`. `Document::pane` has the kind and name, `is_pane()` is what buffer lists check.
 
 ### Building
 - Set `HELIX_DISABLE_AUTO_GRAMMAR_BUILD=1` when running several cargo builds at once. Otherwise they fetch the same grammar repositories and can fail.
-- `cargo integration-test` runs three binaries: `integration`, `file_tree` and `terminal`. Plain `cargo test --workspace` runs neither.
+- `cargo integration-test` runs four binaries: `integration`, `file_tree`, `terminal` and `agent`. Plain `cargo test --workspace` runs none of them.
 - Clippy is clean without features. With `--features integration` it also reports older problems in the upstream test helpers.
 
 ### Lessons
