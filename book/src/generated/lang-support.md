@@ -232,6 +232,7 @@
 | properties | ✓ | ✓ |  |  |  |  |
 | protobuf | ✓ | ✓ | ✓ | ✓ |  | `buf`, `pb`, `protols` |
 | proverif | ✓ |  |  |  |  |  |
+| prpl | ✓ | ✓ | ✓ | ✓ |  | `prpl` |
 | prql | ✓ |  |  |  |  |  |
 | ptx | ✓ |  | ✓ |  |  |  |
 | pug | ✓ |  |  |  |  |  |
