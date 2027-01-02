@@ -6,7 +6,7 @@
 "attribute"                       = "clay"
 "comment"                         = { fg = "tx5", modifiers = ["italic"] }
 "constant"                        = "tx2"
-"constant.builtin"                = "fern"
+"constant.builtin"                = "tx2"
 "constant.character"              = "teal"
 "constant.character.escape"       = "iris"
 "constant.numeric"                = "teal"
@@ -33,7 +33,7 @@
 "string.special.url"              = { fg = "teal", modifiers = ["underlined"] }
 "tag"                             = "moss"
 "tag.attribute"                   = "clay"
-"tag.delimiter"                   = "tx3"
+"tag.delimiter"                   = "tx"
 "type"                            = "fern"
 "type.builtin"                    = "fern"
 "type.enum.variant"               = "clay"
@@ -44,7 +44,7 @@
 
 # ── Markup ────────────────────────────────────────────────────────────────────
 
-"markup.bold"                     = { modifiers = ["bold"] }
+"markup.bold"                     = { fg = "tx2", modifiers = ["bold"] }
 "markup.heading"                  = { fg = "tx", modifiers = ["bold"] }
 "markup.heading.1"                = { fg = "tx", modifiers = ["bold"] }
 "markup.heading.2"                = { fg = "tx2", modifiers = ["bold"] }
@@ -53,7 +53,7 @@
 "markup.heading.5"                = { fg = "tx3" }
 "markup.heading.6"                = { fg = "tx4" }
 "markup.heading.marker"           = "tx4"
-"markup.italic"                   = { modifiers = ["italic"] }
+"markup.italic"                   = { fg = "tx3", modifiers = ["italic"] }
 "markup.link.label"               = "amber"
 "markup.link.text"                = "amber"
 "markup.link.url"                 = { fg = "teal", modifiers = ["underlined"] }
@@ -69,7 +69,7 @@
 
 # ── Diff ──────────────────────────────────────────────────────────────────────
 
-"diff.delta"                      = "amber"
+"diff.delta"                      = "clay"
 "diff.delta.moved"                = "iris"
 "diff.minus"                      = "ember"
 "diff.plus"                       = "moss"
@@ -139,23 +139,23 @@ hint    = "tx3"
 # ── Palette ───────────────────────────────────────────────────────────────────
 
 [palette]
-bg    = "#FFFCEF"
-bg2   = "#F2EDDE"
-bg3   = "#E5DFD0"
-bg4   = "#D5CFC0"
-bg5   = "#C0B9AA"
+bg    = "#FAF6E9"
+bg2   = "#EFEAD9"
+bg3   = "#E2DCCB"
+bg4   = "#D2CCBC"
+bg5   = "#BEB7A7"
 tx    = "#1A1512"
 tx2   = "#3D3228"
 tx3   = "#6A5C4C"
-tx4   = "#8E806F"
-tx5   = "#B2A899"
-amber = "#C69F2A"
-clay  = "#BA6836"
-delft = "#427BAE"
-ember = "#C6372A"
-fern  = "#60A848"
-iris  = "#603CB4"
-moss  = "#93AE42"
-plum  = "#B43C7C"
-rose  = "#C03054"
-teal  = "#48A8A0"
+tx4   = "#7F705F"
+tx5   = "#948877"
+amber = "#8E6105"
+clay  = "#9D4C14"
+delft = "#236489"
+ember = "#A7281B"
+fern  = "#2C7043"
+iris  = "#595396"
+moss  = "#636912"
+plum  = "#803F75"
+rose  = "#983555"
+teal  = "#056C65"
