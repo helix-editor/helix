@@ -115,6 +115,7 @@ pest-language-server = { command = "pest-language-server" }
 pkl-lsp = { command = "pkl-lsp" }
 pony-lsp = { command = "pony-lsp", args = ["--stdio"], config = {defines = [], ponypath = []}}
 prisma-language-server = { command = "prisma-language-server", args = ["--stdio"], config.prisma.enableDiagnostics = true }
+prpl-lsp = { command = "prpl", args = ["lsp"] }
 puppet-languageserver = { command = "puppet-languageserver", args = ["--stdio"] }
 purescript-language-server = { command = "purescript-language-server", args = ["--stdio"] }
 pylsp = { command = "pylsp" }
@@ -5655,3 +5656,18 @@ comment-tokens = ["REM", "::"]
 [[grammar]]
 name = "batch"
 source = { git = "https://github.com/wharflab/tree-sitter-batch", rev = "5fc5f54267ef9a78e7a5319b80e092194252aabf" }
+
+[[language]]
+name = "prpl"
+scope = "source.prpl"
+injection-regex = "prpl"
+file-types = ["prpl"]
+roots = ["pkg.toml", "prpl.lock"]
+comment-tokens = ["//", "///"]
+block-comment-tokens = { start = "/*", end = "*/" }
+indent = { tab-width = 4, unit = "    " }
+language-servers = ["prpl-lsp"]
+
+[[grammar]]
+name = "prpl"
+source = { git = "https://github.com/thecharge/tree-sitter-prpl", rev = "f40fb14527669d638ea58fac54e78010aa3a0744" }
